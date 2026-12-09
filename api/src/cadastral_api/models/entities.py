@@ -14,11 +14,12 @@ educational context using a mock server that closely mimics production behavior.
 """
 
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import (
     AfterValidator,
@@ -27,6 +28,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    JsonValue,
     Tag,
     computed_field,
     field_validator,
@@ -49,6 +51,68 @@ from ..utils import (
 )
 from .provenance import Provenance
 
+# ============================================================================
+# Plain-dict views shared by the CLI and the MCP server (typed row shapes)
+# ============================================================================
+
+
+class FractionDict(TypedDict):
+    """A share as ``{num, den, decimal}``."""
+
+    num: int
+    den: int
+    decimal: float
+
+
+class EntryRow(TypedDict):
+    """The structured parts of a land-registry entry (``entry_row``)."""
+
+    order_number: str
+    entry_date: str | None
+    diary_number: str | None
+    priority_diary_number: str | None
+    action_type: str | None
+    basis_document: str | None
+    transferred_from_unit: bool
+    description_text: str
+
+
+class ShareEntryRow(EntryRow):
+    """An annotation registered on one share (``share_entry_rows``)."""
+
+    share_order_number: str
+    share_description: str
+
+
+class OwnerRow(TypedDict):
+    """One owner of one share, the canonical owner shape (``owner_rows``)."""
+
+    name: str
+    name_normalized: str
+    tax_number: str | None
+    address: str | None
+    register: str
+    share: FractionDict | None
+    share_description: str
+    share_order_number: str
+    condominium_number: str | None
+    entry: EntryRow | None
+
+
+class LRUnitSummary(TypedDict):
+    """Key statistics of a land-registry unit (``LandRegistryUnitDetailed.summary``)."""
+
+    unit_number: str
+    main_book: str | None
+    total_parcels: int
+    total_area_m2: int
+    num_owners: int
+    has_sheet_c_entries: bool
+    has_pending_plombe: bool
+    pending_plombe: list[str]
+    is_condominium: bool
+    condominium_units: NotRequired[int]
+
 
 class SourceModel(BaseModel):
     """Base of every model that receives server JSON.
@@ -64,7 +128,7 @@ class SourceModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     @property
-    def source_fields(self) -> dict[str, Any]:
+    def source_fields(self) -> dict[str, JsonValue]:
         """Fields the server sent that the model does not declare, verbatim."""
         return dict(self.model_extra or {})
 
@@ -121,43 +185,43 @@ class MunicipalitySearchResult(KeyValueSearchResult):
         self._require("key2")
         return self
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def municipality_id(self) -> int:
         """Municipality internal ID (cadMunicipalityId)."""
         return int(self.key1)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def code_and_name(self) -> str:
         """Municipality code and name combined ("334979 SAVAR")."""
         return self.value1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def municipality_reg_num(self) -> str:
         """Municipality registration number for parcel searches."""
         return self._require("key2")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def institution_id(self) -> int | None:
         """Cadastral office ID (matches the officeId parameter)."""
         return self._int_or_none("value2")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def department_id(self) -> int | None:
         """Department ID (matches the departmentId parameter)."""
         return self._int_or_none("value3")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def display_value(self) -> str:
         """Full display name with court information."""
         return self.display_value1 or self.value1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def municipality_name(self) -> str:
         """Extract municipality name from code_and_name field."""
@@ -187,19 +251,19 @@ class ParcelSearchResult(KeyValueSearchResult):
     other four keys are reserved and null in every observed response.
     """
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def parcel_id(self) -> int:
         """Unique parcel identifier (the ``parcelId`` of the parcel-info endpoint)."""
         return int(self.key1)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def parcel_number(self) -> str:
         """Cadastral parcel number (API spelling)."""
         return self.value1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_building_parcel(self) -> bool:
         """True for a building parcel (``"*35/1"``)."""
@@ -214,13 +278,13 @@ class PossessionSheetSearchResult(KeyValueSearchResult):
     (open question OQ4), so the search records are all there is.
     """
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def possession_sheet_id(self) -> int:
         """Possession sheet id (matches ``possessionSheets[].possessionSheetId``)."""
         return int(self.key1)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def sheet_number(self) -> str:
         """Possession sheet number."""
@@ -236,25 +300,25 @@ class MainBookSearchResult(KeyValueSearchResult):
     ``displayValue1`` "SAVAR, ZADAR".
     """
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def main_book_id(self) -> int:
         """Main book ID (``mainBookId`` of the lr-unit endpoint)."""
         return int(self.key1)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def main_book_name(self) -> str:
         """Main book name (usually the cadastral municipality name)."""
         return self.value1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def institution_id(self) -> int | None:
         """Land-registry office id (``institutionId`` of the unit)."""
         return self._int_or_none("key2")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def court_name(self) -> str | None:
         """Court the main book belongs to ("ZADAR")."""
@@ -272,25 +336,25 @@ class BookOfDCSearchResult(KeyValueSearchResult):
     can be passed as ``mainBookId`` to ``/lr/lr-unit`` is unverified (OQ5).
     """
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def book_id(self) -> int:
         """Book id."""
         return int(self.key1)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def book_name(self) -> str:
         """Book name."""
         return self.value1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def office_id(self) -> int | None:
         """Land-registry office id."""
         return self._int_or_none("key2")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def office_name(self) -> str | None:
         """Land-registry office name."""
@@ -332,7 +396,7 @@ class Possessor(SourceModel):
         description="Share of common areas (e.g., '61/4651')",
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def register(self) -> str:
         """Source register: cadastre (kataster / posjedovni list).
@@ -343,15 +407,15 @@ class Possessor(SourceModel):
         """
         return "cadastre"
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def name_normalized(self) -> str:
         """Display/matching-normalized form of ``name`` (raw value preserved)."""
         return normalize_name(self.name)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def ownership_fraction(self) -> dict | None:
+    def ownership_fraction(self) -> FractionDict | None:
         """The possessor's share as ``{num, den, decimal}``, or None."""
         parsed = parse_fraction(self.ownership)
         if parsed is None:
@@ -359,7 +423,7 @@ class Possessor(SourceModel):
         num, den = parsed
         return {"num": num, "den": den, "decimal": num / den}
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def ownership_decimal(self) -> float | None:
         """
@@ -440,7 +504,7 @@ class PossessionSheet(SourceModel):
         """
         return self.lr_unit_id is not None and not self.possessors
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_condominium(self) -> bool | None:
         """Whether the sheet records a condominium (etažno vlasništvo).
@@ -457,7 +521,7 @@ class PossessionSheet(SourceModel):
             for p in self.possessors
         )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def total_ownership(self) -> float | None:
         """
@@ -484,7 +548,7 @@ class PossessionSheet(SourceModel):
         total = self.total_ownership_fraction()
         return float(total) if total is not None else None
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def total_ownership_note(self) -> str | None:
         """Why ``total_ownership`` is not 1, when it is not (None otherwise).
@@ -611,7 +675,7 @@ class ParcelPart(SourceModel):
         description="Building right code on building parts (0 observed)",
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def area_numeric(self) -> int:
         """The area as an integer (0 when it is not a number)."""
@@ -664,7 +728,7 @@ class LandRegistryUnit(SourceModel):
         description="Type name (e.g., 'VLASNIČKI')",
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def active(self) -> bool:
         """Determine if the land registry unit is active based on status."""
@@ -673,13 +737,13 @@ class LandRegistryUnit(SourceModel):
         # Fallback to checking status code if status_name is not available
         return self.status.lower() in ("a", "1", "active", "aktivan")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def verified(self) -> bool:
         """Convenience property for verificated field."""
         return self.verificated
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def reference_shape(self) -> Literal["minimal", "link", "full"]:
         """Which of the three reference shapes the server sent (see the class docstring)."""
@@ -690,7 +754,7 @@ class LandRegistryUnit(SourceModel):
             return "link"
         return "minimal"
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def lr_unit_type(self) -> "LRUnitType | None":
         """Unit type as an enum (None when the shape has no ``lrUnitTypeId``)."""
@@ -809,19 +873,19 @@ class ParcelInfo(SourceModel):
         default=None, description="Register, URL and time of retrieval (set by the client)"
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def area_numeric(self) -> int:
         """The area as an integer (0 when it is not a number)."""
         return area_to_int(self.area) or 0
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def total_possessors(self) -> int:
         """Number of possessors across all possession sheets (cadastre, not owners)."""
         return sum(len(sheet.possessors) for sheet in self.possession_sheets)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def land_use_summary(self) -> dict[str, int]:
         """
@@ -835,19 +899,19 @@ class ParcelInfo(SourceModel):
             summary[part.name] += part.area_numeric
         return dict(summary)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def municipality_name(self) -> str:
         """Convenience property for cad_municipality_name."""
         return self.cad_municipality_name
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def municipality_reg_num(self) -> str:
         """Convenience property for cad_municipality_reg_num."""
         return self.cad_municipality_reg_num
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_building_parcel(self) -> bool:
         """Building parcel: ``parcelNumber`` starts with ``*`` or ``buildingRemark`` is 1.
@@ -857,13 +921,13 @@ class ParcelInfo(SourceModel):
         """
         return is_building_parcel_number(self.parcel_number) or self.building_remark == 1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def parcel_number_display(self) -> str:
         """Croatian display form: ``"*35/1"`` renders as ``"zgr. 35/1"``; land parcels unchanged."""
         return display_parcel_number(self.parcel_number)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def lr_reference_shape(self) -> Literal["direct", "linked", "none"]:
         """How the parcel refers to its land-registry unit (see the class docstring)."""
@@ -961,7 +1025,7 @@ class Party(SourceModel):
         ),
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def register(self) -> str:
         """Source register: land registry (zemljišne knjige / vlastovnica B-list).
@@ -971,7 +1035,7 @@ class Party(SourceModel):
         """
         return "land_registry"
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def name_normalized(self) -> str:
         """Display/matching-normalized form of ``name`` (raw value preserved).
@@ -981,9 +1045,9 @@ class Party(SourceModel):
         """
         return normalize_name(split_name_share(self.name)[0])
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def share(self) -> dict | None:
+    def share(self) -> FractionDict | None:
         """Share of the right carried in the name, ``{num, den, decimal}`` or None.
 
         Sheet C beneficiaries: ``"ŠARUNIĆ AUGUSTIN POK. BOŽE ZA 2/6"`` gives
@@ -1120,20 +1184,20 @@ class LREntry(SourceModel):
             self.style_class = parse_style_class(self.description)
         return self
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def description_text(self) -> str:
         """The description with HTML tags removed and entities decoded."""
         return strip_html(self.description)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def amount_value(self) -> Decimal | None:
         """``amount`` as a number (``Decimal('134000.00')``), or None."""
         parsed = parse_amount(self.amount)
         return parsed[0] if parsed else None
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def amount_currency(self) -> str | None:
         """Currency of ``amount`` ('EUR', 'KN', 'HRD'), or None."""
@@ -1150,7 +1214,7 @@ class LREntry(SourceModel):
         return list(self.owners) + _collect_parties(self.model_extra or {})
 
 
-def _collect_parties(fields: dict[str, Any]) -> list[Party]:
+def _collect_parties(fields: Mapping[str, object]) -> list[Party]:
     """Build ``Party`` objects from every name-bearing object in ``fields``."""
     parties: list[Party] = []
     for value in fields.values():
@@ -1172,7 +1236,7 @@ class ShareStatus(str, Enum):
     HISTORICAL = "historical"  # any other status
 
 
-def _share_or_entry(value: Any) -> str:
+def _share_or_entry(value: object) -> str:
     """Route a ``subSharesAndEntries`` element: a sub-share has ``lrUnitShareId``."""
     if isinstance(value, dict):
         return "share" if "lrUnitShareId" in value or "lr_unit_share_id" in value else "entry"
@@ -1241,7 +1305,7 @@ class LRShare(SourceModel):
 
     @field_validator("owners", mode="before")
     @classmethod
-    def _null_owners_to_empty(cls, value: Any) -> Any:
+    def _null_owners_to_empty(cls, value: object) -> object:
         return [] if value is None else value
 
     @model_validator(mode="after")
@@ -1258,19 +1322,19 @@ class LRShare(SourceModel):
                 self.numerator, self.denominator = parsed
         return self
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_active(self) -> bool:
         """Check if share is currently active."""
         return self.status == 0
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def share_status(self) -> ShareStatus:
         """``ACTIVE`` for status 0, ``HISTORICAL`` for any other code."""
         return ShareStatus.ACTIVE if self.status == 0 else ShareStatus.HISTORICAL
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def has_direct_owners(self) -> bool:
         """True when the share lists owners itself (not only through sub-shares)."""
@@ -1286,7 +1350,7 @@ class LRShare(SourceModel):
         """The entries (annotations on this share) among ``sub_shares_and_entries``."""
         return [item for item in self.sub_shares_and_entries if isinstance(item, LREntry)]
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def fraction_decimal(self) -> float | None:
         """
@@ -1299,15 +1363,15 @@ class LRShare(SourceModel):
             return self.numerator / self.denominator
         return None
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
-    def share_fraction(self) -> dict | None:
+    def share_fraction(self) -> FractionDict | None:
         """Structured ownership fraction ``{num, den, decimal}`` or None."""
         if self.numerator is not None and self.denominator:
             return {
                 "num": self.numerator,
                 "den": self.denominator,
-                "decimal": self.fraction_decimal,
+                "decimal": self.numerator / self.denominator,
             }
         return None
 
@@ -1337,7 +1401,7 @@ class LRShare(SourceModel):
 
     def owner_rows(
         self, condominium_number: str | None = None, share_order_number: str | None = None
-    ) -> list[dict]:
+    ) -> list[OwnerRow]:
         """Flatten this share (and its sub-shares) into per-owner dicts.
 
         Direct owners carry this share's fraction; co-owners of a sub-share carry
@@ -1349,7 +1413,7 @@ class LRShare(SourceModel):
         """
         cn = self.condominium_number or condominium_number
         top = share_order_number or self.order_number
-        rows = [
+        rows: list[OwnerRow] = [
             {
                 "name": owner.name,
                 "name_normalized": owner.name_normalized,
@@ -1368,13 +1432,13 @@ class LRShare(SourceModel):
             rows.extend(sub.owner_rows(condominium_number=cn, share_order_number=top))
         return rows
 
-    def share_entry_rows(self) -> list[dict]:
+    def share_entry_rows(self) -> list[ShareEntryRow]:
         """The annotations on this share (and its sub-shares) as per-entry dicts."""
-        rows = [
+        rows: list[ShareEntryRow] = [
             {
                 "share_order_number": self.order_number,
                 "share_description": self.description,
-                **(entry_row(entry) or {}),
+                **_entry_fields(entry),
             }
             for entry in self.share_entries
         ]
@@ -1383,10 +1447,14 @@ class LRShare(SourceModel):
         return rows
 
 
-def entry_row(entry: LREntry | None) -> dict | None:
+def entry_row(entry: LREntry | None) -> EntryRow | None:
     """The structured parts of an entry as a plain dict (shared by CLI and MCP output)."""
     if entry is None:
         return None
+    return _entry_fields(entry)
+
+
+def _entry_fields(entry: LREntry) -> EntryRow:
     return {
         "order_number": entry.order_number,
         "entry_date": entry.entry_date.isoformat() if entry.entry_date else None,
@@ -1445,21 +1513,21 @@ class OwnershipSheetB(SourceModel):
         total = self.total_ownership_fraction()
         return float(total) if total is not None else None
 
-    def owner_rows(self) -> list[dict]:
+    def owner_rows(self) -> list[OwnerRow]:
         """Flatten active shares (and their sub-share co-owners) into per-owner dicts.
 
         A single canonical owner shape shared by the MCP response shaper and the
         CLI output builders, so they cannot drift apart.
         """
-        rows: list[dict] = []
+        rows: list[OwnerRow] = []
         for share in self.lr_unit_shares:
             if share.is_active:
                 rows.extend(share.owner_rows())
         return rows
 
-    def share_entry_rows(self) -> list[dict]:
+    def share_entry_rows(self) -> list[ShareEntryRow]:
         """Annotations registered on individual shares (ZABILJEŽBA), flattened."""
-        rows: list[dict] = []
+        rows: list[ShareEntryRow] = []
         for share in self.lr_unit_shares:
             rows.extend(share.share_entry_rows())
         return rows
@@ -1708,7 +1776,7 @@ class LRUnitParcel(SourceModel):
         None, alias="isHarmonized", description="Data harmonization status"
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def area_numeric(self) -> int | None:
         """Area as an integer; None when the server sent no usable area."""
@@ -1743,7 +1811,7 @@ class SheetAParcelList(SourceModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _record_source_key(cls, data: Any) -> Any:
+    def _record_source_key(cls, data: object) -> object:
         if isinstance(data, dict) and "source_key" not in data:
             for key in ("lrParcels", "cadParcels"):
                 if key in data:
@@ -1752,7 +1820,7 @@ class SheetAParcelList(SourceModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _lean_ids_are_land_register_ids(cls, data: Any) -> Any:
+    def _lean_ids_are_land_register_ids(cls, data: object) -> object:
         """Move the lean record's ``parcelId`` to ``lrParcelId`` (see LRUnitParcel)."""
         if not isinstance(data, dict) or "lrParcels" not in data:
             return data
@@ -1863,7 +1931,7 @@ class FileStatus(SourceModel):
     execution_date: datetime | None = Field(None, alias="executionDate")
     file_shipment_date: datetime | None = Field(None, alias="fileShipmentDate")
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_resolved(self) -> bool:
         """Whether the file has been decided (executed), i.e. the change is no longer pending."""
@@ -1980,7 +2048,7 @@ class LandRegistryUnitDetailed(SourceModel):
         default=None, description="Register, URL and time of retrieval (set by the client)"
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def lr_unit_type(self) -> LRUnitType:
         """Unit type as an enum, ``LRUnitType.OTHER`` for ids not seen so far."""
@@ -2034,14 +2102,14 @@ class LandRegistryUnitDetailed(SourceModel):
             if share.is_condominium_share()
         )
 
-    def summary(self) -> dict:
+    def summary(self) -> LRUnitSummary:
         """
         Get summary statistics for this land registry unit.
 
         Returns:
             Dictionary with key statistics
         """
-        result = {
+        result: LRUnitSummary = {
             "unit_number": self.lr_unit_number,
             "main_book": self.main_book_name,
             "total_parcels": len(self.possessory_sheet_a1.cad_parcels),
@@ -2069,7 +2137,7 @@ class InlineLRUnit(LandRegistryUnit):
         default=None, alias="ownershipSheetB", description="Sheet B with the registered owners"
     )
 
-    def owner_rows(self) -> list[dict]:
+    def owner_rows(self) -> list[OwnerRow]:
         """The inlined owners as the canonical owner rows (empty without sheet B)."""
         return self.ownership_sheet_b.owner_rows() if self.ownership_sheet_b else []
 
@@ -2146,25 +2214,25 @@ class SearchedParcel(SourceModel):
         default=None, alias="lastElaborateNumber", description="Number of the last survey"
     )
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def area_numeric(self) -> int | None:
         """Area as an integer; None when the server sent no usable area."""
         return area_to_int(self.area)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def is_building_parcel(self) -> bool:
         """Building parcel: number starts with ``*`` or ``buildingRemark`` is 1."""
         return is_building_parcel_number(self.parcel_number) or self.building_remark == 1
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def parcel_number_display(self) -> str:
         """Croatian display form: ``"*35/1"`` renders as ``"zgr. 35/1"``."""
         return display_parcel_number(self.parcel_number)
 
-    @computed_field  # type: ignore[misc]
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def land_use_summary(self) -> dict[str, int]:
         """Land use type -> total area in m²."""

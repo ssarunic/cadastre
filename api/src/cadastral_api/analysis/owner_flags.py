@@ -30,11 +30,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..models.entities import LandRegistryUnitDetailed, LREntry
+from ..models.entities import EntryRow, LandRegistryUnitDetailed, LREntry
 from ..utils import fold_text
 from .persons import DECEASED_NOMINATIVE, PartyTypeInference, infer_party_type, name_tokens
 
@@ -182,7 +182,7 @@ class OwnerFlagsRow(BaseModel):
     flags: OwnerFlags
 
 
-def _entry_facts(entry: LREntry | dict[str, Any] | None) -> tuple[date | None, bool]:
+def _entry_facts(entry: LREntry | EntryRow | None) -> tuple[date | None, bool]:
     """The receipt date and the transfer marker of an entry, model or ``entry_row`` dict."""
     if entry is None:
         return None, False
@@ -211,7 +211,7 @@ def name_marks_deceased(name: str | None) -> str | None:
 
 def infer_deceased(
     name: str | None,
-    entry: LREntry | dict[str, Any] | None,
+    entry: LREntry | EntryRow | None,
     *,
     tax_number: str | None = None,
     threshold_years: int = DEFAULT_DECEASED_THRESHOLD_YEARS,
@@ -316,7 +316,7 @@ def infer_address_abroad(address: str | None) -> AddressAbroadInference:
 def owner_flags(
     name: str | None,
     address: str | None,
-    entry: LREntry | dict[str, Any] | None,
+    entry: LREntry | EntryRow | None,
     *,
     tax_number: str | None = None,
     threshold_years: int = DEFAULT_DECEASED_THRESHOLD_YEARS,

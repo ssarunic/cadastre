@@ -519,7 +519,7 @@ def _format_encumbrance_entry(order_number: str, description: str, max_length: i
     return f"• {order_number}: {description}"
 
 
-def _format_parties(parties: list) -> list[str]:
+def _format_parties(parties: list[Party]) -> list[str]:
     """Render the persons an entry is registered in favour of, one per line."""
     if not parties:
         return []

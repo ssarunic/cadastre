@@ -16,13 +16,14 @@ parcel.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from ..models.entities import LandRegistryUnitDetailed, ParcelInfo
+from ..models.entities import FractionDict, LandRegistryUnitDetailed, ParcelInfo
 from ..models.planning_entities import ParcelZoning
 from ..models.provenance import now_utc_iso
 from .persons import (
@@ -47,7 +48,7 @@ DEFAULT_WEIGHTS: dict[str, float] = {
 
 Role = Literal["owner", "possessor", "both"]
 #: A share as the registers give it, ``{num, den, decimal}``, or None.
-Share = dict[str, Any] | None
+Share = FractionDict | None
 #: One person on one parcel: record, parcel number, role, fuzzy match, owner
 #: share, possessor share, and the id of the possessor record the share is from.
 _Occurrence = tuple[PersonRecord, str, Role, bool, Share, Share, int | None]
@@ -85,10 +86,10 @@ class MatrixCell(BaseModel):
     person_key: str
     parcel_number: str
     role: Role
-    owner_share: dict[str, Any] | None = Field(
+    owner_share: FractionDict | None = Field(
         default=None, description="The person's registered shares of the parcel, added up"
     )
-    possessor_share: dict[str, Any] | None = Field(
+    possessor_share: FractionDict | None = Field(
         default=None, description="The person's possession shares of the parcel, added up"
     )
     fuzzy: bool = Field(default=False, description="An owner/possessor match was fuzzy")
@@ -234,7 +235,7 @@ class AssemblyAnalysis(BaseModel):
     notes: list[str]
 
 
-def resolve_weights(weights: dict[str, float] | None) -> dict[str, float]:
+def resolve_weights(weights: Mapping[str, object] | None) -> dict[str, float]:
     """The weights to use: the defaults, overridden by ``weights``.
 
     Raises:

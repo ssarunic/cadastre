@@ -1,0 +1,17 @@
+# Ruff configuration for the whole monorepo (api, cli, mcp, mock-server).
+# The projects' pyproject.toml files carry no [tool.ruff] section, so ruff
+# finds this file from any directory. See specs/linting-guide.md.
+line-length = 100
+target-version = "py312"
+
+[lint]
+# ANN: every function is annotated, and ANN401 bans `Any` in signatures:
+# use a precise type, `object` for "anything" at a boundary, a TypeVar,
+# or pydantic.JsonValue for decoded JSON.
+select = ["E", "F", "I", "N", "W", "ANN"]
+
+[lint.per-file-ignores]
+# Tests are not type-checked; their fixtures need no annotations.
+"**/tests/**" = ["ANN"]
+"conftest.py" = ["ANN"]
+"scripts/**" = ["ANN"]

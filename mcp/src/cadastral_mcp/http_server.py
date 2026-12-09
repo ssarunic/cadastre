@@ -109,7 +109,7 @@ def create_http_app(
     if provider is not None:
         provider.add_routes(mcp_server)
 
-    @mcp_server.custom_route("/health", methods=["GET"])  # type: ignore[misc]
+    @mcp_server.custom_route("/health", methods=["GET"])  # type: ignore[untyped-decorator]
     async def health(_request: Request) -> JSONResponse:
         body: dict[str, Any] = {
             "status": "ok",

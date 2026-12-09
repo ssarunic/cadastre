@@ -37,7 +37,7 @@ for the record, may be stale).
 | [i18n-guide.md](i18n-guide.md) | standard | Adding and translating user-facing strings: gettext, `_()`, plural and context forms, po workflow, localized command names | i18n, gettext, po, pot, hr.po, translation, ngettext, pgettext, localized.py |
 | [i18n-status.md](i18n-status.md) | reference | What is localized and how the coverage gate verifies it | i18n status, coverage gate, test_i18n_coverage |
 | [localization_example.py](localization_example.py) | reference | Code example accompanying the i18n guide | i18n example |
-| [linting-guide.md](linting-guide.md) | standard | Ruff, mypy and pylint setup, configuration and rationale | lint, ruff, mypy, pylint, code quality |
+| [linting-guide.md](linting-guide.md) | standard | Ruff, mypy and pylint setup, configuration and rationale; the type-safety rules (strict mypy, Pydantic at the boundaries, the `Any` ban, TypeScript for web front ends) | lint, ruff, mypy, pylint, code quality, type safety, Any, py.typed, TypeScript |
 | [quick-lint-reference.md](quick-lint-reference.md) | reference | One-line commands to run the linters | lint commands |
 | [pylint-setup-summary.md](pylint-setup-summary.md) | historical | What the pylint integration changed when it was added | pylint |
 | [refactoring-todo.md](refactoring-todo.md) | historical | Checklist of the monorepo refactoring, completed | refactoring, monorepo migration |

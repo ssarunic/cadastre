@@ -7,7 +7,7 @@ from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.i18n import _, ngettext
 from cadastral_api.models.entities import ParcelInfo
-from cadastral_api.models.gis_entities import build_map_url
+from cadastral_api.models.gis_entities import ParcelGeometry, build_map_url
 from rich.console import Console
 from rich.table import Table
 
@@ -244,7 +244,7 @@ def _get_parcel_list(
             rows = []
             for result in summary.results:
                 row = parcel_row(result)
-                if result.ok and detail != "registry":
+                if result.ok and result.data is not None and detail != "registry":
                     row["full_data"] = _format_structured_data(
                         result.data, geometries.get(id(result)), detail, show_owners
                     )
@@ -418,7 +418,11 @@ def _list_csv_rows(
 
 
 def _print_table_output(
-    parcel, geometry, detail: str, show_owners: bool, show_geometry: bool
+    parcel: ParcelInfo,
+    geometry: ParcelGeometry | None,
+    detail: str,
+    show_owners: bool,
+    show_geometry: bool,
 ) -> None:
     """Print rich formatted table output."""
 
@@ -444,8 +448,8 @@ def _print_table_output(
 
 
 def print_parcel_details(
-    parcel,
-    geometry=None,
+    parcel: ParcelInfo,
+    geometry: ParcelGeometry | None = None,
     show_owners: bool = False,
     show_geometry: bool = False,
 ) -> None:
@@ -483,7 +487,7 @@ def print_parcel_details(
     _print_additional_info(parcel, geometry)
 
 
-def _print_basic_info(parcel) -> None:
+def _print_basic_info(parcel: ParcelInfo) -> None:
     """Print basic parcel information."""
     header = _("PARCEL INFORMATION")
     console.print(f"\n{header}", style="bold cyan")
@@ -524,7 +528,7 @@ def _print_basic_info(parcel) -> None:
         )
 
 
-def _print_landuse_info(parcel) -> None:
+def _print_landuse_info(parcel: ParcelInfo) -> None:
     """Print land use information."""
     header = _("LAND USE")
     console.print(f"\n{header}", style="bold cyan")
@@ -568,7 +572,7 @@ def _print_landuse_info(parcel) -> None:
     console.print(table)
 
 
-def _print_ownership_info(parcel) -> None:
+def _print_ownership_info(parcel: ParcelInfo) -> None:
     """Print cadastre possession-sheet data (posjedovni list).
 
     These are cadastre POSSESSORS, which are frequently NOT the registered
@@ -632,7 +636,7 @@ def _print_ownership_info(parcel) -> None:
         console.print(table)
 
 
-def _print_registry_info(parcel) -> None:
+def _print_registry_info(parcel: ParcelInfo) -> None:
     """Print land registry information."""
     header = _("LAND REGISTRY")
     console.print(f"\n{header}", style="bold cyan")
@@ -675,7 +679,7 @@ def _print_registry_info(parcel) -> None:
     console.print(table)
 
 
-def _print_geometry_info(geometry) -> None:
+def _print_geometry_info(geometry: ParcelGeometry) -> None:
     """Print geometry information."""
     header = _("GEOMETRY")
     console.print(f"\n{header}", style="bold cyan")
@@ -706,7 +710,7 @@ def _print_geometry_info(geometry) -> None:
     )
 
 
-def _print_additional_info(parcel, geometry=None) -> None:
+def _print_additional_info(parcel: ParcelInfo, geometry: ParcelGeometry | None = None) -> None:
     """Print additional information."""
     header = _("ADDITIONAL INFO")
     console.print(f"\n{header}", style="bold cyan")
@@ -725,7 +729,9 @@ def _print_additional_info(parcel, geometry=None) -> None:
     console.print(table)
 
 
-def _format_structured_data(parcel, geometry, detail: str, show_owners: bool) -> dict:
+def _format_structured_data(
+    parcel: ParcelInfo, geometry: ParcelGeometry | None, detail: str, show_owners: bool
+) -> dict[str, object]:
     """Format parcel data for JSON/CSV export."""
     data = {
         "parcel_number": parcel.parcel_number,

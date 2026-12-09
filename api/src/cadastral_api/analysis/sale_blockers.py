@@ -22,7 +22,7 @@ request is) is passed in when the caller has fetched it.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -378,8 +378,9 @@ class _Builder:
         self.cancelled: list[Blocker] = []
         self.notes: list[str] = []
 
-    def _blocker(self, kind: str, **fields: Any) -> Blocker:
-        return Blocker(kind=kind, severity=self.severities[kind], **fields)
+    def _blocker(self, kind: str, **fields: object) -> Blocker:
+        # Validated like the record it is: a wrong field type raises here.
+        return Blocker.model_validate({"kind": kind, "severity": self.severities[kind], **fields})
 
     def plombe(self) -> None:
         for plumb in self.unit.active_plumbs:
@@ -580,8 +581,10 @@ class _Builder:
             )
             party = flags.party_type_inferred
             share_order = row.get("share_order_number")
-            share = row.get("share") or {}
-            fraction = f"{share['num']}/{share['den']}" if share.get("den") else "an unknown share"
+            share = row["share"]
+            fraction = (
+                f"{share['num']}/{share['den']}" if share and share["den"] else "an unknown share"
+            )
             common: dict[str, Any] = {
                 "scope": "share",
                 "share_order_number": share_order,
@@ -622,7 +625,7 @@ class _Builder:
                 )
 
 
-def _iso(value: Any) -> str | None:
+def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 

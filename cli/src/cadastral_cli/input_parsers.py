@@ -7,9 +7,9 @@ with column names and keys in any supported language (see ``output_keys``).
 
 import csv
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from cadastral_api.utils import normalize_parcel_number
 
@@ -184,7 +184,7 @@ def parse_csv_file(file_path: str | Path) -> list[ParcelInput]:
             row = canonical_keys(row)
             if has_parcel_id:
                 # Direct parcel ID format
-                parcel_id = row.get("parcel_id", "").strip()
+                parcel_id = _text(row, "parcel_id")
                 if not parcel_id:
                     msg = f"Row {row_num}: parcel_id cannot be empty"
                     raise ValueError(msg)
@@ -193,8 +193,8 @@ def parse_csv_file(file_path: str | Path) -> list[ParcelInput]:
 
             else:
                 # Parcel number + municipality format
-                parcel_number = row.get("parcel_number", "").strip()
-                municipality = row.get("municipality", "").strip()
+                parcel_number = _text(row, "parcel_number")
+                municipality = _text(row, "municipality")
 
                 if not parcel_number:
                     msg = f"Row {row_num}: parcel_number cannot be empty"
@@ -275,9 +275,9 @@ def parse_json_file(file_path: str | Path) -> list[ParcelInput]:
             raise ValueError(msg)
         item = canonical_keys(item)
 
-        parcel_number = item.get("parcel_number", "").strip() if "parcel_number" in item else None
-        parcel_id = item.get("parcel_id", "").strip() if "parcel_id" in item else None
-        municipality = item.get("municipality", "").strip() if "municipality" in item else None
+        parcel_number = _text(item, "parcel_number") if "parcel_number" in item else None
+        parcel_id = _text(item, "parcel_id") if "parcel_id" in item else None
+        municipality = _text(item, "municipality") if "municipality" in item else None
 
         # Track types
         if parcel_number:
@@ -344,8 +344,22 @@ class LRUnitInput:
     main_book_id: int
 
 
+def _text(record: Mapping[str, object], key: str) -> str:
+    """A text field of an input record, stripped ("" when missing).
+
+    A JSON number is accepted as its text (``"parcel_id": 123``); any other
+    type is an input error rather than a crash further on.
+    """
+    value = record.get(key)
+    if value is None:
+        return ""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError(f"{key} must be text, not {type(value).__name__}")
+    return str(value).strip()
+
+
 def _lr_unit_from_record(
-    record: dict[str, Any], where: str, strict: bool
+    record: Mapping[str, object], where: str, strict: bool
 ) -> LRUnitInput | None:
     """Build an ``LRUnitInput`` from a CSV row or JSON object (canonical keys).
 

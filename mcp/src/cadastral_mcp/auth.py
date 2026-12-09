@@ -38,6 +38,7 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    IdentityAssertionParams,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     TokenError,
@@ -293,7 +294,7 @@ class KeyAuthProvider(
     def add_routes(self, mcp_server: MCPServer) -> None:
         """Register the login page on the server (public routes, like /health)."""
 
-        @mcp_server.custom_route(LOGIN_PATH, methods=["GET"])  # type: ignore[misc]
+        @mcp_server.custom_route(LOGIN_PATH, methods=["GET"])  # type: ignore[untyped-decorator]
         async def login_form(request: Request) -> Response:
             txn = request.query_params.get("txn", "")
             pending = self._take_pending(txn)
@@ -301,7 +302,7 @@ class KeyAuthProvider(
                 return _login_page(None, None, EXPIRED_LOGIN, 400)
             return _login_page(txn, pending["client_name"], None, 200)
 
-        @mcp_server.custom_route(LOGIN_PATH, methods=["POST"])  # type: ignore[misc]
+        @mcp_server.custom_route(LOGIN_PATH, methods=["POST"])  # type: ignore[untyped-decorator]
         async def login_submit(request: Request) -> Response:
             form = await request.form()
             txn = str(form.get("txn", ""))
@@ -404,7 +405,9 @@ class KeyAuthProvider(
             if refresh := record.get("refresh_token"):
                 self.store.delete("refresh_tokens", refresh)
 
-    async def exchange_identity_assertion(self, *args: Any, **kwargs: Any) -> OAuthToken:
+    async def exchange_identity_assertion(
+        self, client: OAuthClientInformationFull, params: IdentityAssertionParams
+    ) -> OAuthToken:
         raise NotImplementedError("identity assertion is not offered")
 
     def _issue(

@@ -10,6 +10,7 @@ government systems. See docs/legal.md before using the client with any other ser
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -50,15 +51,19 @@ _books_of_dc: list[dict[str, Any]] = []  # six-key search records (E6)
 _possession_sheets: dict[str, dict[int, str]] = {}
 _zones: list[dict[str, Any]] = []  # spatial-plan building areas (GeoJSON features)
 
+# The data files are JSON; a record is a JSON object as loaded.
+Record = dict[str, Any]
+Point = tuple[float, float]
+
 
 def _six_key_record(
-    key1: Any,
-    value1: Any,
-    key2: Any = None,
-    value2: Any = None,
-    value3: Any = None,
-    display_value1: Any = None,
-) -> dict[str, Any]:
+    key1: object,
+    value1: object,
+    key2: object = None,
+    value2: object = None,
+    value3: object = None,
+    display_value1: object = None,
+) -> dict[str, object]:
     """The record shape every ``/search-*`` endpoint returns."""
     return {
         "key1": str(key1),
@@ -70,14 +75,14 @@ def _six_key_record(
     }
 
 
-def load_json(filepath: Path) -> Any:
+def load_json(filepath: Path) -> Any:  # noqa: ANN401 - the data files' shapes vary
     """Load JSON file."""
     with open(filepath, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
 @app.on_event("startup")
-async def load_data():
+async def load_data() -> None:
     """Load all static data into memory on startup."""
     global _offices, _municipalities, _parcels, _lr_units, _file_status
     global _main_books, _books_of_dc, _possession_sheets, _zones
@@ -153,8 +158,8 @@ async def load_data():
     )
 
 
-@app.get("/")
-async def root():
+@app.get("/", response_model=None)
+async def root() -> dict[str, object]:
     """Root endpoint with server info."""
     return {
         "service": "Mock Croatian Cadastral API",
@@ -185,8 +190,8 @@ async def root():
     }
 
 
-@app.get("/search-cad-parcels/offices")
-async def list_offices():
+@app.get("/search-cad-parcels/offices", response_model=None)
+async def list_offices() -> list[Record]:
     """
     List all cadastral offices.
 
@@ -196,7 +201,7 @@ async def list_offices():
     return _offices
 
 
-@app.get("/search-cad-parcels/municipalities")
+@app.get("/search-cad-parcels/municipalities", response_model=None)
 async def find_municipalities(
     search: str | None = Query(None, description="Municipality name or code to search"),
     office_id: str | None = Query(
@@ -205,7 +210,7 @@ async def find_municipalities(
     department_id: str | None = Query(
         None, alias="departmentId", description="Filter by department ID"
     ),
-):
+) -> list[Record]:
     """
     Find municipalities by name, code, office, or department.
 
@@ -240,13 +245,13 @@ async def find_municipalities(
     return results
 
 
-@app.get("/search-cad-parcels/parcel-numbers")
+@app.get("/search-cad-parcels/parcel-numbers", response_model=None)
 async def find_parcel_numbers(
     search: str = Query(..., description="Parcel number to search"),
     municipality_reg_num: str = Query(
         ..., alias="municipalityRegNum", description="Municipality registration number"
     ),
-):
+) -> list[Record]:
     """
     Find parcel numbers in a municipality.
 
@@ -291,13 +296,13 @@ def _parcel_number_matches(parcel_number: str, search: str) -> bool:
     return bare.startswith(term)
 
 
-@app.get("/search-cad-parcels/possession-sheet-numbers")
+@app.get("/search-cad-parcels/possession-sheet-numbers", response_model=None)
 async def find_possession_sheet_numbers(
     search: str = Query(..., description="Possession sheet number to search"),
     municipality_reg_num: str = Query(
         ..., alias="municipalityRegNum", description="Municipality registration number"
     ),
-):
+) -> list[Record]:
     """
     Find possession sheets (posjedovni listovi) of a municipality by number.
 
@@ -332,14 +337,14 @@ def _filter_books(
     return results
 
 
-@app.get("/search-lr-parcels/main-books")
+@app.get("/search-lr-parcels/main-books", response_model=None)
 async def find_main_books(
     search: str | None = Query(None, description="Main book name to search"),
     office_id: str | None = Query(None, alias="officeId", description="Land-registry office id"),
     institution_name: str | None = Query(
         None, alias="institutionName", description="Institution name filter"
     ),
-):
+) -> list[Record]:
     """
     Find land-registry main books (glavne knjige).
 
@@ -350,14 +355,14 @@ async def find_main_books(
     return _filter_books(_main_books, search, office_id, institution_name)
 
 
-@app.get("/search-lr-parcels/books-of-dc")
+@app.get("/search-lr-parcels/books-of-dc", response_model=None)
 async def find_books_of_dc(
     search: str | None = Query(None, description="Book name to search"),
     office_id: str | None = Query(None, alias="officeId", description="Land-registry office id"),
     institution_name: str | None = Query(
         None, alias="institutionName", description="Institution name filter"
     ),
-):
+) -> list[Record]:
     """
     Find books of deposited contracts (knjige položenih ugovora, KPU).
 
@@ -367,10 +372,10 @@ async def find_books_of_dc(
     return _filter_books(_books_of_dc, search, office_id, institution_name)
 
 
-@app.get("/cad/parcel-info")
+@app.get("/cad/parcel-info", response_model=None)
 async def get_parcel_info(
     parcel_id: str = Query(..., alias="parcelId", description="Parcel ID"),
-):
+) -> Record | JSONResponse:
     """
     Get detailed information about a parcel.
 
@@ -396,7 +401,7 @@ async def get_parcel_info(
 # ---------------------------------------------------------------------------
 
 
-def _unit_record(data: Any) -> dict[str, Any] | None:
+def _unit_record(data: object) -> Record | None:
     """A loaded unit file's payload (the server answers with a list of one)."""
     if isinstance(data, list):
         return data[0] if data else None
@@ -436,7 +441,7 @@ def _sheet_with_municipality(
 
 
 def _find_sheet(
-    predicate: Any,
+    predicate: Callable[[Record, Record], bool],
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """The first (sheet, parcel) pair whose sheet satisfies ``predicate``."""
     for parcels in _parcels.values():
@@ -478,10 +483,10 @@ def searched_parcel_record(
     return record
 
 
-@app.get("/cad/possession-sheet")
+@app.get("/cad/possession-sheet", response_model=None)
 async def get_possession_sheet(
     possession_sheet_id: str = Query(..., alias="possessionSheetId", description="Sheet id"),
-):
+) -> Record:
     """One possession sheet with its possessors, by id (``{}`` when unknown)."""
     found = _find_sheet(lambda s, p: str(s.get("possessionSheetId")) == possession_sheet_id)
     if found is None:
@@ -490,11 +495,11 @@ async def get_possession_sheet(
     return _sheet_with_municipality(sheet, parcel)
 
 
-@app.get("/cad/possession-sheet-by-number")
+@app.get("/cad/possession-sheet-by-number", response_model=None)
 async def get_possession_sheet_by_number(
     possession_sheet_number: str = Query(..., alias="possessionSheetNumber"),
     cad_municipality_id: str = Query(..., alias="cadMunicipalityId"),
-):
+) -> Record:
     """One possession sheet by number and internal municipality id (``{}`` when unknown)."""
     found = _find_sheet(
         lambda s, p: str(s.get("possessionSheetNumber")) == possession_sheet_number.strip()
@@ -506,10 +511,10 @@ async def get_possession_sheet_by_number(
     return _sheet_with_municipality(sheet, parcel, by_number=True)
 
 
-@app.get("/cad/cad-parcels-search-data")
+@app.get("/cad/cad-parcels-search-data", response_model=None)
 async def get_cad_parcels_search_data(
     possession_sheet_id: str = Query(..., alias="possessionSheetId"),
-):
+) -> Record:
     """A sheet id -> its number and the municipality registration number (``{}`` when unknown)."""
     found = _find_sheet(lambda s, p: str(s.get("possessionSheetId")) == possession_sheet_id)
     if found is None:
@@ -521,8 +526,8 @@ async def get_cad_parcels_search_data(
     }
 
 
-@app.post("/cad/search-parcels")
-async def search_parcels(body: dict[str, Any] = Body(...)):
+@app.post("/cad/search-parcels", response_model=None)
+async def search_parcels(body: Record = Body(...)) -> list[Record]:
     """The parcel search behind the web form (``Pregledaj``).
 
     Body keys ``parcelId``, ``cadMunicipalityId``, ``parcelNumber``,
@@ -579,7 +584,7 @@ def _parcel_sort_key(number: str) -> tuple[int, int, int, str]:
     )
 
 
-@app.get("/lr/lr-unit")
+@app.get("/lr/lr-unit", response_model=None)
 async def get_lr_unit(
     lr_unit_number: str = Query(
         ..., alias="lrUnitNumber", description="Land registry unit number"
@@ -588,7 +593,7 @@ async def get_lr_unit(
     historical_overview: bool = Query(
         False, alias="historicalOverview", description="Include historical data"
     ),
-):
+) -> list[Record] | JSONResponse:
     """
     Get detailed land registry unit information.
 
@@ -627,8 +632,8 @@ async def get_lr_unit(
     )
 
 
-@app.post("/lr/file-status")
-async def get_file_status(body: dict[str, Any] = Body(...)):
+@app.post("/lr/file-status", response_model=None)
+async def get_file_status(body: Record = Body(...)) -> Record | JSONResponse:
     """Get processing status for a single land registry file (plomba / spis).
 
     Mirrors the production endpoint: it takes the file number split into parts
@@ -673,8 +678,8 @@ async def get_file_status(body: dict[str, Any] = Body(...)):
     return _file_status.get(key, {})
 
 
-@app.get("/atom/ko-{municipality_code}.zip")
-async def download_gis_data(municipality_code: str):
+@app.get("/atom/ko-{municipality_code}.zip", response_model=None)
+async def download_gis_data(municipality_code: str) -> Response:
     """
     Download GIS data ZIP file for a municipality.
 
@@ -730,7 +735,7 @@ _INTERSECTS_RE = re.compile(
 _CLAUSE_RE = re.compile(r"^\s*(?P<attr>[a-z_0-9]+)\s*=\s*'(?P<value>(?:[^']|'')*)'\s*$", re.I)
 
 
-def _wfs_exception(code: str, locator: str, text: str) -> Any:
+def _wfs_exception(code: str, locator: str, text: str) -> Response:
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="2.0.0">'
@@ -763,8 +768,8 @@ def _point_in_ring(x: float, y: float, ring: list[tuple[float, float]]) -> bool:
     return inside
 
 
-def _segments_cross(p1, p2, p3, p4) -> bool:
-    def orient(a, b, c) -> float:
+def _segments_cross(p1: Point, p2: Point, p3: Point, p4: Point) -> bool:
+    def orient(a: Point, b: Point, c: Point) -> float:
         return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
     d1, d2 = orient(p3, p4, p1), orient(p3, p4, p2)
@@ -799,7 +804,7 @@ def _feature_bbox(feature: dict[str, Any]) -> tuple[float, float, float, float]:
     )
 
 
-@app.get("/planning/wfs")
+@app.get("/planning/wfs", response_model=None)
 async def planning_wfs(
     request: str | None = Query(None),
     type_names: str | None = Query(None, alias="typeNames"),
@@ -810,7 +815,7 @@ async def planning_wfs(
     start_index: int = Query(0, alias="startIndex"),
     result_type: str | None = Query(None, alias="resultType"),
     property_name: str | None = Query(None, alias="propertyName"),
-):
+) -> Record | Response:
     """Imitation of the building-areas WFS (GetCapabilities and GetFeature)."""
 
     op = (request or "").lower()

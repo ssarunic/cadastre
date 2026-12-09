@@ -10,12 +10,108 @@ This project uses multiple tools to ensure code quality and consistency:
 - **Use for**: Quick checks, auto-formatting, import sorting
 
 ### 2. Mypy (Type Checker)
-- **Purpose**: Static type checking
+- **Purpose**: Static type checking, in strict mode, with the Pydantic plugin
 - **Use for**: Ensuring type safety and catching type-related bugs
+- **Enforced**: by CI (`.github/workflows/typecheck.yml`), together with ruff
 
 ### 3. Pylint (Comprehensive Linter)
 - **Purpose**: In-depth code quality analysis and best practices
 - **Use for**: Detecting code smells, enforcing coding standards, finding bugs
+
+## Type Safety
+
+Strict mypy, Pydantic at the boundaries and a ruff rule that bans `Any` give
+the Python code most of what a compiler would, because CI enforces all three.
+They are set up once, in two files at the repository root; the projects'
+`pyproject.toml` files carry no `[tool.ruff]` or `[tool.mypy]` section, so
+both tools find the root files from any directory.
+
+| File | What it enforces |
+|------|------------------|
+| `mypy.ini` | `strict = True` (every function annotated, no implicit `Any`, no untyped calls, no unused or code-less `type: ignore`), `warn_unreachable`, the `redundant-expr`, `truthy-bool` and `possibly-undefined` checks, and the `pydantic.mypy` plugin (model constructors are checked against the fields, unknown keyword arguments rejected) |
+| `ruff.toml` | The `ANN` rules: every function argument and return is annotated, and `ANN401` bans `Any` in a signature |
+| `.github/workflows/typecheck.yml` | Runs `ruff check` and `mypy` over `api/src`, `cli/src`, `mcp/src` and `mock-server/src` on every push and pull request |
+
+Scope: the source of the four projects. Tests are not type-checked and are
+exempt from the `ANN` rules (`ruff.toml`, `per-file-ignores`), as is
+`cadastral_api.tests` (fixture-driven suites shipped inside the package).
+
+### Packages ship their types
+
+`cadastral_api`, `cadastral_cli` and `cadastral_mcp` each contain a
+`py.typed` marker (PEP 561, included in the package data). Without it mypy
+treats an installed package as untyped, and every value the CLI or the MCP
+server receives from the SDK becomes `Any`.
+
+### Pydantic at the boundaries
+
+Data from outside the process is validated into a typed value where it
+enters, and code past that point does not handle raw JSON:
+
+- **Server responses**: `CadastralAPIClient._request` returns
+  `pydantic.JsonValue`, and every endpoint's `parse` function turns that into
+  a model with `model_validate`. A response the models reject is an
+  `INVALID_RESPONSE` error, never a half-parsed dict.
+- **Input files** (`cli/src/cadastral_cli/input_parsers.py`): CSV rows and JSON
+  objects are read through `Mapping[str, object]` and narrowed field by field
+  (`_text`, `_lr_unit_from_record`); a wrong type is an input error.
+- **Tool arguments** (MCP server): argument models such as `LRUnitRef` and
+  `ParcelRef` are Pydantic models that FastMCP validates before the handler runs.
+
+The plain-dict views the SDK hands to the CLI and the MCP server
+(`owner_rows`, `share_entry_rows`, `entry_row`, `summary`, share fractions) are
+`TypedDict`s (`OwnerRow`, `ShareEntryRow`, `EntryRow`, `LRUnitSummary`,
+`FractionDict` in `cadastral_api.models`), so a misspelt key or a wrong value
+type is a type error in the consumer.
+
+### Instead of `Any`
+
+| The value is | Annotate with |
+|--------------|---------------|
+| Anything, only stored, compared or passed on | `object` (callers must narrow with `isinstance` before use) |
+| Decoded JSON | `pydantic.JsonValue` |
+| A dict with known keys | a `TypedDict` |
+| A record from outside the process | a Pydantic model |
+| The same type in and out (`def f(x: T) -> T`) | a `TypeVar` |
+| A wrapped callable (decorators) | `ParamSpec` and `TypeVar`, see `cadastral_mcp.server._anticipated` |
+| Something with the right methods | a `Protocol` |
+
+`dict[str, Any]` as a container type is not flagged by `ANN401`; it remains in
+the MCP server's response dicts, which go straight to the MCP SDK's
+serialiser. Narrow it to a `TypedDict` when a consumer starts reading keys
+from it.
+
+### Escape hatches
+
+An escape is written next to the code it covers, with the error code and the
+reason, so that a reviewer sees it:
+
+- `# type: ignore[<code>]  # <reason>`: mypy rejects a bare `type: ignore`
+  (`ignore-without-code`) and an unused one (`warn_unused_ignores`, part of
+  `strict`).
+- `# noqa: ANN401 - <reason>`: one is in the tree, on the mock server's
+  `load_json`, whose files have different shapes.
+- `assert x is not None  # checked above`: where an earlier check guarantees
+  the narrowing but mypy cannot follow it across branches.
+
+### Web front ends: TypeScript
+
+No web front end exists yet (`specs/web-map-exploration.md` is research). When
+one is added it is written in TypeScript under the same rules, configured once
+and enforced by CI:
+
+- `tsconfig.json`: `"strict": true`, `"noUncheckedIndexedAccess": true`,
+  `"exactOptionalPropertyTypes": true`, `"noImplicitOverride": true`,
+  `"noFallthroughCasesInSwitch": true`.
+- typescript-eslint with `@typescript-eslint/no-explicit-any`,
+  `no-unsafe-assignment`, `no-unsafe-member-access`, `no-unsafe-call`,
+  `no-unsafe-return` and `no-unsafe-argument` as errors (the `Any` ban).
+- The boundary: response types are generated from the Pydantic models' JSON
+  Schema (`Model.model_json_schema()`, or the OpenAPI document of an HTTP
+  service), never written by hand, and responses are validated at runtime
+  (zod or valibot) where they enter, as the Python side does with Pydantic.
+- CI runs `tsc --noEmit` and `eslint` on every push and pull request, in the
+  same workflow as mypy.
 
 ## Running Linters
 
@@ -45,10 +141,10 @@ Run linters across the entire monorepo:
 
 ```bash
 # Ruff
-ruff check api/src/ cli/src/ mcp/src/
+ruff check api/src/ cli/src/ mcp/src/ mock-server/src/
 
 # Mypy
-mypy api/src/ cli/src/ mcp/src/
+mypy api/src/ cli/src/ mcp/src/ mock-server/src/
 
 # Pylint
 pylint api/src/cadastral_api/
@@ -60,8 +156,8 @@ pylint mcp/src/cadastral_mcp/
 
 ```bash
 # Create a simple script or use this one-liner
-ruff check api/src/ cli/src/ mcp/src/ && \
-mypy api/src/ cli/src/ mcp/src/ && \
+ruff check api/src/ cli/src/ mcp/src/ mock-server/src/ && \
+mypy api/src/ cli/src/ mcp/src/ mock-server/src/ && \
 pylint api/src/cadastral_api/ cli/src/cadastral_cli/ mcp/src/cadastral_mcp/
 ```
 
@@ -98,7 +194,7 @@ ruff format .
 ruff check --fix .
 
 # 3. Run type checker
-mypy api/src/ cli/src/ mcp/src/
+mypy api/src/ cli/src/ mcp/src/ mock-server/src/
 
 # 4. Run comprehensive linting
 pylint api/src/cadastral_api/ cli/src/cadastral_cli/ mcp/src/cadastral_mcp/

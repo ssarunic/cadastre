@@ -10,6 +10,29 @@ number and one tag.
 
 ## [Unreleased]
 
+### Added
+
+- SDK, CLI and MCP server: the packages ship a `py.typed` marker (PEP 561),
+  so mypy and pyright read their annotations instead of treating them as
+  untyped.
+- SDK: typed row shapes for the plain-dict views, exported from
+  `cadastral_api.models`: `OwnerRow` (`owner_rows()`), `ShareEntryRow`
+  (`share_entry_rows()`), `EntryRow` (`entry_row()`), `LRUnitSummary`
+  (`LandRegistryUnitDetailed.summary()`) and `FractionDict` (the
+  `{num, den, decimal}` shares). The dicts themselves are unchanged.
+
+### Changed
+
+- SDK: a share fraction's `decimal` is always a number (it was `None` for a
+  share with a negative denominator).
+- CLI: a JSON input file may give `parcel_number`, `parcel_id` or
+  `municipality` as a number (`"parcel_id": 123`); any other non-text value
+  is reported as an input error instead of failing with a Python exception.
+- Development: strict mypy and ruff (including the ban on `Any` in
+  signatures) run in CI over all four projects, configured once in
+  `mypy.ini` and `ruff.toml` at the repository root
+  (`specs/linting-guide.md`, "Type Safety").
+
 ## [0.4.0] - 2026-09-29
 
 ### Added

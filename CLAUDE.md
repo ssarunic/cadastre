@@ -558,7 +558,7 @@ cadastre/
 ### Adding New Features
 
 1. **Models**: Use Pydantic V2 with strict validation
-2. **Type hints**: Required on all functions (Python 3.12+ syntax)
+2. **Type hints**: Required on all functions (Python 3.12+ syntax). No `Any` in a signature (ruff `ANN401`): use `object`, `pydantic.JsonValue`, a `TypedDict`, a TypeVar or a Pydantic model. `mypy --strict` must pass; config is `mypy.ini` and `ruff.toml` at the root, enforced by `.github/workflows/typecheck.yml`. Rules and escape hatches: [specs/linting-guide.md](specs/linting-guide.md), section "Type Safety"
 3. **CLI commands**: Keep command/option names in English
 4. **Localization**: Wrap user-facing strings in `_()` from `i18n` module
 5. **Error handling**: Use typed exceptions from `exceptions.py`
@@ -616,11 +616,11 @@ pytest
 # With coverage
 pytest --cov=cadastral_api
 
-# Type checking
-mypy src/cadastral_api
+# Type checking: strict, all four projects (the CI type gate)
+mypy api/src cli/src mcp/src mock-server/src
 
-# Linting
-ruff check src/
+# Linting, including the ban on Any in signatures (ANN401)
+ruff check api/src cli/src mcp/src mock-server/src
 
 # Translation coverage gate (run before every release)
 cd cli && pytest tests/test_i18n_coverage.py

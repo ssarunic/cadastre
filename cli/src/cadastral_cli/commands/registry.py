@@ -187,12 +187,14 @@ def get_lr_unit(
         with CadastralAPIClient() as client:
             # Get LR unit
             if from_parcel:
+                assert municipality is not None  # checked above
                 municipality_code = _resolve_municipality(client, municipality)
                 with console.status(_("Fetching land registry unit from parcel {parcel}...").format(
                     parcel=from_parcel
                 )):
                     lr_unit = client.get_lr_unit_from_parcel(from_parcel, municipality_code)
             else:
+                assert unit_number is not None  # checked above
                 with console.status(_("Fetching land registry unit {unit}...").format(
                     unit=unit_number
                 )):
@@ -483,7 +485,7 @@ def _format_structured_data(
     owner_flags: list[OwnerFlagsRow] | None = None,
 ) -> dict[str, Any]:
     """Format LR unit data for JSON/CSV output."""
-    data = {
+    data: dict[str, object] = {
         "lr_unit_number": lr_unit.lr_unit_number,
         "main_book_name": lr_unit.main_book_name,
         "institution_name": lr_unit.institution_name,

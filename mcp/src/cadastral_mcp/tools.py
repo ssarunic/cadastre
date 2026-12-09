@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import pydantic_core
 from cadastral_api import CadastralAPIClient, GMLParser
 from cadastral_api.analysis import (
     AssemblyInput,
+    OwnerFlagsRow,
     blockers_csv,
     build_assembly,
     check_area,
@@ -28,7 +29,12 @@ from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.gis import IndexedParcel, ParcelIndex
 from cadastral_api.gis.geometry_ops import parse_ring
 from cadastral_api.gis.spatial_index import Relation
-from cadastral_api.models.entities import FileStatus, ParcelInfo
+from cadastral_api.models.entities import (
+    FileStatus,
+    LandRegistryUnitDetailed,
+    MunicipalitySearchResult,
+    ParcelInfo,
+)
 from cadastral_api.models.gis_entities import DEFAULT_MAP_ZOOM, ParcelGeometry
 from cadastral_api.planning import validate_min_overlap
 from cadastral_api.utils import fold_text, is_building_parcel_number, normalize_parcel_number
@@ -44,9 +50,9 @@ logger = logging.getLogger(__name__)
 RAW_SEARCH_KEYS = frozenset({"key1", "value1", "key2", "value2", "value3", "display_value1"})
 
 
-def search_record(model: Any) -> dict[str, Any]:
+def search_record(model: BaseModel) -> dict[str, Any]:
     """A search-result model as the agent should see it: named fields only."""
-    record = model.model_dump(mode="json", exclude=RAW_SEARCH_KEYS)
+    record = model.model_dump(mode="json", exclude=set(RAW_SEARCH_KEYS))
     if not record.get("source_fields"):
         record.pop("source_fields", None)
     return record
@@ -69,7 +75,7 @@ class ResponseTooLargeError(ValueError):
 #: far, with room for the JSON-RPC envelope.
 DEFAULT_RESULT_BUDGET_BYTES = 800_000
 
-def wire_size(payload: Any, *, structured: bool = True) -> int:
+def wire_size(payload: object, *, structured: bool = True) -> int:
     """Bytes the serialised result of ``payload`` takes on the wire.
 
     The pretty text copy the SDK builds from a dict result, plus the compact
@@ -278,6 +284,11 @@ class LRUnitRef(BaseModel):
     def by_parcel(self) -> bool:
         return bool(self.parcel_number)
 
+    @property
+    def unit_number(self) -> str | None:
+        """``lr_unit_number`` as text (``_complete`` stores it so)."""
+        return None if self.lr_unit_number is None else str(self.lr_unit_number)
+
     def describe(self) -> str:
         if self.by_parcel:
             return f"parcel {self.parcel_number} in {self.municipality}"
@@ -333,7 +344,7 @@ class CadastralTools:
             page_key=page_key,
         )
 
-    def _wire_size(self, payload: Any) -> int:
+    def _wire_size(self, payload: object) -> int:
         return wire_size(payload, structured=self.structured_output)
 
     async def search_parcel(
@@ -864,11 +875,13 @@ class CadastralTools:
         return filter_ or None
 
     @classmethod
-    def _possessor_matches(cls, possessor: dict[str, Any], filter_: dict[str, Any]) -> bool:
+    def _possessor_matches(
+        cls, possessor: Mapping[str, object], filter_: dict[str, Any]
+    ) -> bool:
         """Whether a dumped possessor record passes the filter."""
         name = filter_.get("possessor_name")
         if name is not None:
-            haystack = cls._fold(possessor.get("name") or "")
+            haystack = cls._fold(str(possessor.get("name") or ""))
             if not all(word in haystack for word in cls._fold(name).split()):
                 return False
         unit = filter_.get("condominium_unit")
@@ -922,7 +935,7 @@ class CadastralTools:
         return cls._page(offset, limit, total, returned)
 
     @staticmethod
-    def _distinct_possessors(parcel: Any) -> int:
+    def _distinct_possessors(parcel: ParcelInfo) -> int:
         """How many different people the parcel's possessor records name.
 
         A person who holds two units of a condominium (a flat and a storage
@@ -941,7 +954,7 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _parcel_too_large(entry: dict[str, Any], parcel: Any, size: int) -> str:
+    def _parcel_too_large(entry: dict[str, Any], parcel: ParcelInfo, size: int) -> str:
         """Why a parcel entry is refused: a single record of it exceeds the wire budget.
 
         A window of possessors is cut to what fits before this is reached
@@ -959,7 +972,7 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _municipality_record(muni: Any) -> dict[str, Any]:
+    def _municipality_record(muni: MunicipalitySearchResult) -> dict[str, Any]:
         """A municipality search record as the agent should see it."""
         return {
             "code": muni.municipality_reg_num,
@@ -1356,11 +1369,11 @@ class CadastralTools:
     @classmethod
     def _ownership_rows(
         cls,
-        lr_unit: Any,
+        lr_unit: LandRegistryUnitDetailed,
         offset: int,
         limit: int | None,
         owner_name: str | None = None,
-        flag_rows: list[Any] | None = None,
+        flag_rows: list[OwnerFlagsRow] | None = None,
     ) -> tuple[list[dict[str, Any]], int, int, bool]:
         """Owner rows for an LR unit, filtered by name and windowed at offset/limit.
 
@@ -1371,7 +1384,7 @@ class CadastralTools:
         (``owner_flags_for_unit``, in the same order) puts each owner's
         inferred ``flags`` on the row.
         """
-        rows = lr_unit.ownership_sheet_b.owner_rows()
+        rows: list[dict[str, Any]] = [dict(row) for row in lr_unit.ownership_sheet_b.owner_rows()]
         for row, flagged in zip(rows, flag_rows or [], strict=bool(flag_rows)):
             row["flags"] = flagged.flags.model_dump(mode="json")
         total = len(rows)
@@ -1450,7 +1463,7 @@ class CadastralTools:
         return sum(1 + cls._count_shares(cls._sub_shares(share)) for share in shares)
 
     @staticmethod
-    def _identity(lr_unit: Any) -> dict[str, Any]:
+    def _identity(lr_unit: LandRegistryUnitDetailed) -> dict[str, Any]:
         """The fields that name a unit, present at every detail level."""
         return {
             "lr_unit_number": lr_unit.lr_unit_number,
@@ -1459,11 +1472,7 @@ class CadastralTools:
             "institution_id": lr_unit.institution_id,
             "institution_name": lr_unit.institution_name,
             "lr_unit_derived_from_links": lr_unit.lr_unit_derived_from_links,
-            "provenance": (
-                lr_unit.provenance.as_dict()
-                if getattr(lr_unit, "provenance", None) is not None
-                else None
-            ),
+            "provenance": lr_unit.provenance.as_dict() if lr_unit.provenance else None,
         }
 
     #: The detail levels ``owner_name`` applies to: the ones whose page items
@@ -1473,7 +1482,7 @@ class CadastralTools:
     @classmethod
     def _shape_lr_unit(
         cls,
-        lr_unit: Any,
+        lr_unit: LandRegistryUnitDetailed,
         detail: str,
         limit: int | None = None,
         offset: int = 0,
@@ -1675,7 +1684,9 @@ class CadastralTools:
         }
 
     @classmethod
-    def _unit_too_large(cls, result: dict[str, Any], lr_unit: Any, detail: str, size: int) -> str:
+    def _unit_too_large(
+        cls, result: dict[str, Any], lr_unit: LandRegistryUnitDetailed, detail: str, size: int
+    ) -> str:
         """Why a unit is refused: a single record of it exceeds the wire budget.
 
         The window is cut to what fits before this is reached (``_fit``); a
@@ -1843,11 +1854,12 @@ class CadastralTools:
             # A direct reference that was already fetched needs no request.
             known = None
             if not ref.by_parcel:
-                assert ref.lr_unit_number is not None
+                unit_number = ref.unit_number
+                assert unit_number is not None
                 if ref.main_book_id is not None:
-                    known = fetched.get((ref.lr_unit_number, ref.main_book_id))
+                    known = fetched.get((unit_number, ref.main_book_id))
                 elif ref.main_book_name:
-                    known = by_name.get((ref.lr_unit_number, ref.main_book_name.upper()))
+                    known = by_name.get((unit_number, ref.main_book_name.upper()))
             if known is not None:
                 entry.update(
                     status="duplicate",
@@ -1888,7 +1900,9 @@ class CadastralTools:
                         else {}
                     )
 
-                def build(window_limit: int | None, lr_unit: Any = lr_unit) -> dict[str, Any]:
+                def build(
+                    window_limit: int | None, lr_unit: LandRegistryUnitDetailed = lr_unit
+                ) -> dict[str, Any]:
                     return self._shape_lr_unit(
                         lr_unit,
                         detail,
@@ -1943,7 +1957,7 @@ class CadastralTools:
 
     def _fetch_lr_unit(
         self, ref: LRUnitRef, historical_overview: bool = False, *, refresh: bool = False
-    ) -> Any:
+    ) -> LandRegistryUnitDetailed:
         """Fetch the unit a reference names; errors carry a message for the agent."""
         try:
             if ref.by_parcel:
@@ -1955,9 +1969,10 @@ class CadastralTools:
                     historical_overview=historical_overview,
                     refresh=refresh,
                 )
-            assert ref.lr_unit_number is not None
+            unit_number = ref.unit_number
+            assert unit_number is not None
             return self.client.get_lr_unit_detailed(
-                ref.lr_unit_number,
+                unit_number,
                 ref.main_book_id,
                 main_book_name=ref.main_book_name,
                 historical_overview=historical_overview,
@@ -2366,7 +2381,7 @@ class CadastralTools:
     VALID_RELATIONS = ("intersects", "within")
 
     @staticmethod
-    def _metric_point(value: Any, what: str) -> tuple[float, float]:
+    def _metric_point(value: Sequence[float | str], what: str) -> tuple[float, float]:
         """An ``[x, y]`` pair in EPSG:3765 metres, refusing longitude/latitude."""
         try:
             x, y = float(value[0]), float(value[1])
@@ -2413,7 +2428,7 @@ class CadastralTools:
         }
 
     @staticmethod
-    def _parcel_row(item: IndexedParcel, **extra: Any) -> dict[str, Any]:
+    def _parcel_row(item: IndexedParcel, **extra: object) -> dict[str, object]:
         """A parcel of the index as the agent should see it."""
         return {
             "parcel_number": item.parcel_number,

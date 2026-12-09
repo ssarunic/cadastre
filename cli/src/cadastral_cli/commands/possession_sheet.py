@@ -4,8 +4,10 @@ from typing import Any
 
 import click
 from cadastral_api import CadastralAPIClient
+from cadastral_api.client.api_client import PossessionSheetParcels
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.i18n import _
+from cadastral_api.models import SearchedParcel
 from rich.console import Console
 from rich.table import Table
 
@@ -130,7 +132,7 @@ def get_possession_sheet(
     print_output(data, output_format="json", file=output)
 
 
-def _parcel_row(parcel: Any) -> dict[str, Any]:
+def _parcel_row(parcel: SearchedParcel) -> dict[str, object]:
     unit = parcel.resolved_lr_unit()
     return {
         "parcel_number": parcel.parcel_number,
@@ -144,7 +146,7 @@ def _parcel_row(parcel: Any) -> dict[str, Any]:
     }
 
 
-def _print_sheet(result: Any, show_owners: bool) -> None:
+def _print_sheet(result: PossessionSheetParcels, show_owners: bool) -> None:
     sheet, parcels = result.sheet, result.parcels
     total_area, truncated = result.total_area_m2, result.maybe_truncated
     header = _("POSSESSION SHEET")
@@ -178,7 +180,7 @@ def _print_sheet(result: Any, show_owners: bool) -> None:
         table.add_column(_("Share"), justify="right")
         table.add_column(_("Address"))
         for row in result.owner_rows():
-            share = row.get("share") or {}
+            share = row["share"]
             table.add_row(
                 row["name"],
                 f"{share['num']}/{share['den']}" if share else "-",

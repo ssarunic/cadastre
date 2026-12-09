@@ -4,8 +4,8 @@ import functools
 import json
 import logging
 import sys
-from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Literal, ParamSpec, Protocol, TypeVar
 
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError
@@ -29,7 +29,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-Handler = Callable[..., Any]
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+class _HandlerDecorator(Protocol):
+    """Wraps an async handler, keeping its signature (the SDK reads it for the schema)."""
+
+    def __call__(self, func: Callable[P, Awaitable[R]], /) -> Callable[P, Awaitable[R]]: ...
 
 #: Sent to the client in the ``initialize`` response; clients that support it
 #: put it in the model's system prompt, so it says once what every tool
@@ -62,7 +69,7 @@ marked inferred: report them as estimates.
 """
 
 
-def _anticipated(error_class: type[Exception]) -> Callable[[Handler], Handler]:
+def _anticipated(error_class: type[Exception]) -> _HandlerDecorator:
     """Turn a handler's ``ValueError`` into the SDK's anticipated failure.
 
     The handlers raise ``ValueError`` with a message written for the agent
@@ -78,9 +85,9 @@ def _anticipated(error_class: type[Exception]) -> Callable[[Handler], Handler]:
     the list tools put the same kind in each failed entry's ``error_type``.
     """
 
-    def decorate(func: Handler) -> Handler:
+    def decorate(func: Callable[P, Awaitable[R]], /) -> Callable[P, Awaitable[R]]:
         @functools.wraps(func)
-        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             try:
                 return await func(*args, **kwargs)
             except (ValueError, CadastralAPIError) as e:
