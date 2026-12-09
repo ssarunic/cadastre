@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -152,7 +152,7 @@ class ParcelSummary(BaseModel):
     municipality_code: str
     area_m2: int | None
     land_use: dict[str, int]
-    lr_unit: dict[str, Any] | None
+    lr_unit: dict[str, object] | None
     relationship: str
     distinct_owners: int
     distinct_possessors: int

@@ -50,6 +50,13 @@ class ParcelInput:
         """Check if this is a direct parcel ID lookup."""
         return self.parcel_id is not None
 
+    @property
+    def by_number(self) -> tuple[str, str] | None:
+        """``(parcel_number, municipality)`` for a lookup by number; None for one by id."""
+        if self.parcel_number and self.municipality:
+            return self.parcel_number, self.municipality
+        return None
+
     def __repr__(self) -> str:
         """String representation."""
         if self.parcel_id:

@@ -5,16 +5,16 @@ import json
 import logging
 import sys
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal, ParamSpec, Protocol, TypeVar
+from typing import Annotated, Literal, ParamSpec, Protocol, TypeVar
 
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError
-from mcp.server.auth.provider import OAuthAuthorizationServerProvider
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from pydantic import Field
 
+from .auth import KeyAuthProvider
 from .config import config
 from .prompts import CadastralPrompts
 from .resources import CadastralResources
@@ -106,7 +106,7 @@ anticipated_resource = _anticipated(ResourceError)
 def create_mcp_server(
     *,
     auth: AuthSettings | None = None,
-    auth_server_provider: OAuthAuthorizationServerProvider[Any, Any, Any] | None = None,
+    auth_server_provider: KeyAuthProvider | None = None,
 ) -> MCPServer:
     """
     Create and configure the Cadastral MCP server.
@@ -232,7 +232,7 @@ def create_mcp_server(
                 )
             ),
         ] = 0,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find a cadastral parcel (čestica / katastarska čestica, k.č.) and return
         basic information.
@@ -331,7 +331,7 @@ def create_mcp_server(
                 description="Fetch the record again, ignoring the copy of the last 30 min"
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Get the detailed cadastre (katastar) record of one or more parcels
         (čestice): area, land use, possession sheet, land-registry reference.
@@ -425,7 +425,7 @@ def create_mcp_server(
                 )
             ),
         ],
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Resolve a cadastral municipality (katastarska općina, k.o.) name to its
         registration number and complete search record.
@@ -488,7 +488,7 @@ def create_mcp_server(
                 )
             ),
         ] = 200,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         List cadastral municipalities (katastarske općine, k.o.), filtered by
         name, cadastral office (područni ured za katastar) or department.
@@ -551,7 +551,7 @@ def create_mcp_server(
                 )
             ),
         ] = 19,
-    ) -> dict[str, Any] | str:
+    ) -> dict[str, object] | str:
         """
         Get a parcel's boundary geometry (granice čestice) as GeoJSON/WKT, with
         a link to the interactive map (karta) centred on the parcel.
@@ -606,7 +606,7 @@ def create_mcp_server(
                 )
             ),
         ] = 0.02,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Screening of a parcel against the spatial plans (prostorni planovi):
         is it inside a settlement building area (građevinsko područje
@@ -649,7 +649,7 @@ def create_mcp_server(
                 )
             ),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         List cadastral offices (katastarski uredi / područni uredi), optionally
         filtered by name.
@@ -773,7 +773,7 @@ def create_mcp_server(
                 )
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Get one or more land registry units (zemljišnoknjižni uložak, zemljišne
         knjige, ZK, gruntovnica): registered owners (vlasnici) and their shares.
@@ -878,7 +878,7 @@ def create_mcp_server(
                 )
             ),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find land-registry main books (glavna knjiga, glavne knjige zemljišne
         knjige) by name, land-registry office or institution.
@@ -921,7 +921,7 @@ def create_mcp_server(
                 )
             ),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find books of deposited contracts (knjiga položenih ugovora, KPU) of the
         land registry (zemljišne knjige), by name, office or institution.
@@ -976,7 +976,7 @@ def create_mcp_server(
                 )
             ),
         ] = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         A cadastre possession sheet (posjedovni list) by number in a cadastral
         municipality: its possessors (posjednici) and every parcel (čestica)
@@ -1037,7 +1037,7 @@ def create_mcp_server(
                 )
             ),
         ],
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find cadastre possession sheets (posjedovni list, posjedovni listovi) by
         sheet number in a cadastral municipality (katastar, katastarska općina).
@@ -1077,7 +1077,7 @@ def create_mcp_server(
                 )
             ),
         ],
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Processing status of one land-registry file (spis, plomba, zaprimljeni
         prijedlog) by its number, e.g. "Z-12564/2026": what the request is
@@ -1118,7 +1118,7 @@ def create_mcp_server(
                 )
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Are the cadastre possessors (posjednici, posjedovni list) of a parcel
         the same people as its registered owners (vlasnici, vlastovnica /
@@ -1233,7 +1233,7 @@ def create_mcp_server(
             bool,
             Field(description="Return the blockers table (one row per parcel and blocker)"),
         ] = True,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Land-assembly analysis (okrupnjavanje zemljišta, due diligence) of a
         set of parcels: who owns or possesses what (the persons x parcels
@@ -1358,7 +1358,7 @@ def create_mcp_server(
                 )
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find the parcels (čestice) of a cadastral municipality inside an area:
         a bounding box, a polygon, or a radius around a point, so that a
@@ -1450,7 +1450,7 @@ def create_mcp_server(
                 )
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         The neighbours of a parcel (susjedne čestice): the parcels sharing a
         boundary with it, longest common boundary first, and those touching
@@ -1501,7 +1501,7 @@ def create_mcp_server(
                 )
             ),
         ] = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Download the GIS data (parcel boundaries, GML) of a whole cadastral
         municipality (katastarska općina) into the local cache, or refresh it.

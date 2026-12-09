@@ -1952,7 +1952,7 @@ class LRUnitType(str, Enum):
 
     @classmethod
     def from_id(cls, type_id: int | None) -> "LRUnitType":
-        return _LR_UNIT_TYPE_IDS.get(type_id, cls.OTHER)  # type: ignore[arg-type]
+        return cls.OTHER if type_id is None else _LR_UNIT_TYPE_IDS.get(type_id, cls.OTHER)
 
 
 _LR_UNIT_TYPE_IDS: dict[int, LRUnitType] = {

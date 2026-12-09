@@ -39,7 +39,14 @@ from .entities import (
     SourceModel,
     entry_row,
 )
-from .gis_entities import Coordinate, ParcelGeometry, build_map_url
+from .gis_entities import (
+    Coordinate,
+    GeoJSONFeature,
+    MultiPolygonGeometry,
+    ParcelGeometry,
+    PolygonGeometry,
+    build_map_url,
+)
 from .planning_entities import (
     BUILDING_AREAS_DISCLAIMER,
     ParcelZoning,
@@ -64,6 +71,9 @@ __all__ = [
     "BookOfDCSearchResult",
     "CadastralOffice",
     "Coordinate",
+    "GeoJSONFeature",
+    "MultiPolygonGeometry",
+    "PolygonGeometry",
     "EncumbranceGroup",
     "EncumbranceSheetC",
     "EntryRow",

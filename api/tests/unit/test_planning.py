@@ -7,7 +7,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from cadastral_api import CadastralAPIError, ErrorType, ParcelGeometry, PlanningWFSClient
 from cadastral_api.gis.geometry_ops import (
     overlap_fraction,

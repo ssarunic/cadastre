@@ -29,12 +29,21 @@ both tools find the root files from any directory.
 | File | What it enforces |
 |------|------------------|
 | `mypy.ini` | `strict = True` (every function annotated, no implicit `Any`, no untyped calls, no unused or code-less `type: ignore`), `warn_unreachable`, the `redundant-expr`, `truthy-bool` and `possibly-undefined` checks, and the `pydantic.mypy` plugin (model constructors are checked against the fields, unknown keyword arguments rejected) |
-| `ruff.toml` | The `ANN` rules: every function argument and return is annotated, and `ANN401` bans `Any` in a signature |
-| `.github/workflows/typecheck.yml` | Runs `ruff check` and `mypy` over `api/src`, `cli/src`, `mcp/src` and `mock-server/src` on every push and pull request |
+| `ruff.toml` | The `ANN` rules: every function argument and return is annotated; `ANN401` bans `Any` in a signature and `TID251` bans importing `typing.Any` at all, so `dict[str, Any]` and `list[Any]` are errors too |
+| `.github/workflows/typecheck.yml` | Runs `ruff check .` over the whole repository and `mypy` over `api/src`, `cli/src`, `mcp/src`, `mock-server/src`, `scripts` and `api/examples` on every push and pull request |
 
-Scope: the source of the four projects. Tests are not type-checked and are
-exempt from the `ANN` rules (`ruff.toml`, `per-file-ignores`), as is
-`cadastral_api.tests` (fixture-driven suites shipped inside the package).
+Scope:
+
+| Code | ruff (style, imports) | `ANN` and the `Any` ban | mypy `--strict` |
+|------|-----------------------|-------------------------|-----------------|
+| Source of the four projects | yes | yes | yes |
+| `scripts/`, `api/examples/` | yes | `ANN` in examples; scripts exempt (they walk raw captures of any shape) | yes |
+| Tests (`**/tests/**`, `conftest.py`) | yes | exempt | no |
+
+Tests are not type-checked: they drive the code through fake clients and
+modules loaded by path, and making that typed is a refactor of its own.
+`cadastral_api.tests` (fixture-driven suites shipped inside the package) is
+excluded in `mypy.ini`.
 
 ### Packages ship their types
 
@@ -76,10 +85,14 @@ type is a type error in the consumer.
 | A wrapped callable (decorators) | `ParamSpec` and `TypeVar`, see `cadastral_mcp.server._anticipated` |
 | Something with the right methods | a `Protocol` |
 
-`dict[str, Any]` as a container type is not flagged by `ANN401`; it remains in
-the MCP server's response dicts, which go straight to the MCP SDK's
-serialiser. Narrow it to a `TypedDict` when a consumer starts reading keys
-from it.
+The ban covers containers: `dict[str, Any]` is an error (`TID251`), not only
+`Any` in a signature (`ANN401`). A dict whose values are read as a given type
+is `dict[str, object]` read through small `isinstance` accessors (`_object`,
+`_objects`, `_text`, `_count` in `cadastral_mcp.tools`; `_obj`, `_objs`,
+`_str` in the mock server), or `dict[str, JsonValue]` when it is decoded JSON
+(the mock server's `Record`, the MCP auth store). Decoded JSON of a known
+shape is validated with a `TypeAdapter` where it is read
+(`TypeAdapter(list[list[list[Point]]])` for polygon coordinates).
 
 ### Escape hatches
 
@@ -89,10 +102,25 @@ reason, so that a reviewer sees it:
 - `# type: ignore[<code>]  # <reason>`: mypy rejects a bare `type: ignore`
   (`ignore-without-code`) and an unused one (`warn_unused_ignores`, part of
   `strict`).
-- `# noqa: ANN401 - <reason>`: one is in the tree, on the mock server's
-  `load_json`, whose files have different shapes.
-- `assert x is not None  # checked above`: where an earlier check guarantees
-  the narrowing but mypy cannot follow it across branches.
+- Remaining in the tree: `computed_field` properties
+  (`type: ignore[prop-decorator]`, the pattern Pydantic documents), the
+  MCP SDK's untyped `custom_route` decorator, and the attributes the CLI
+  stores on click objects in `localized.py`.
+
+Not escapes, and not used:
+
+- `assert x is not None` to narrow a value: asserts disappear under
+  `python -O`. Where a validator or an earlier check guarantees the value,
+  expose it with the narrower type instead (`ParcelInput.by_number`,
+  `LRUnitRef.parcel` and `direct_unit_number` return a tuple or a `str`, not
+  an optional field), validate the options into one value up front (the
+  `fetch` callable of `get-lr-unit`), or end the branch with an explicit
+  `raise ValueError` that states the broken invariant.
+- `# noqa: ANN401` or `# noqa: TID251`: give the value a type from the table
+  above.
+- A string `Literal` narrowed with `in`: use a `TypeGuard` built on
+  `typing.get_args` of the `Literal` (`_is_severity`,
+  `_is_unknown_fields_policy`).
 
 ### Web front ends: TypeScript
 

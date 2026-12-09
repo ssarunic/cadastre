@@ -11,7 +11,7 @@ shared person identity (``persons``) and says which is which.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -121,7 +121,7 @@ class RegisterComparison(BaseModel):
 
     parcel_number: str
     municipality_code: str
-    lr_unit: dict[str, Any] | None = Field(
+    lr_unit: dict[str, object] | None = Field(
         default=None, description="{lr_unit_number, main_book_id} compared against"
     )
     relationship: Relationship

@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 import pytest
-
 from cadastral_api.cache import policy
 
 CLIENT_SOURCE = (

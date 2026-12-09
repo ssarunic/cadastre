@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.models.entities import LandRegistryUnitDetailed, ParcelInfo
-
 from cadastral_mcp.tools import CadastralTools
 
 REPO = Path(__file__).resolve().parents[2]

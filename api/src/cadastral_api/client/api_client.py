@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Literal, Protocol, TypeGuard, TypeVar, get_args
 
 import httpx
 from dotenv import load_dotenv
@@ -64,7 +64,11 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 UnknownFieldsPolicy = Literal["warn", "ignore", "error"]
-UNKNOWN_FIELDS_POLICIES: tuple[str, ...] = ("warn", "ignore", "error")
+UNKNOWN_FIELDS_POLICIES: tuple[UnknownFieldsPolicy, ...] = get_args(UnknownFieldsPolicy)
+
+
+def _is_unknown_fields_policy(value: str) -> TypeGuard[UnknownFieldsPolicy]:
+    return value in UNKNOWN_FIELDS_POLICIES
 
 # Unknown key paths already reported by this process (logged once each).
 _REPORTED_UNKNOWN_FIELDS: set[str] = set()
@@ -248,11 +252,11 @@ class CadastralAPIClient:
             else max(self.timeout, self.LONG_READ_TIMEOUT)
         )
         policy = unknown_fields or self.DEFAULT_UNKNOWN_FIELDS
-        if policy not in UNKNOWN_FIELDS_POLICIES:
+        if not _is_unknown_fields_policy(policy):
             raise ValueError(
                 f"unknown_fields must be one of {UNKNOWN_FIELDS_POLICIES}, got {policy!r}"
             )
-        self.unknown_fields: UnknownFieldsPolicy = policy  # type: ignore[assignment]
+        self.unknown_fields: UnknownFieldsPolicy = policy
         self._limiter = RateLimiter(self.rate_limit)
         # Per-file parsers and indexes, built once; the lock keeps two
         # threads asking for the same municipality from both parsing it.
@@ -585,7 +589,11 @@ class CadastralAPIClient:
     # ------------------------------------------------------------------
 
     def _parse(
-        self, model: type[M], data: JsonValue, endpoint: str, details: dict[str, Any] | None = None
+        self,
+        model: type[M],
+        data: JsonValue,
+        endpoint: str,
+        details: Mapping[str, object] | None = None,
     ) -> M:
         """Validate one server object into ``model`` and apply the unknown-fields policy."""
         try:
@@ -600,7 +608,11 @@ class CadastralAPIClient:
         return instance
 
     def _parse_list(
-        self, model: type[M], data: JsonValue, endpoint: str, details: dict[str, Any] | None = None
+        self,
+        model: type[M],
+        data: JsonValue,
+        endpoint: str,
+        details: Mapping[str, object] | None = None,
     ) -> list[M]:
         """Validate a list response; the unknown-fields policy applies to every item."""
         if not isinstance(data, list):
@@ -611,7 +623,7 @@ class CadastralAPIClient:
         return [self._parse(model, item, endpoint, details) for item in data]
 
     def _check_unknown_fields(
-        self, instance: BaseModel, endpoint: str, details: dict[str, Any] | None
+        self, instance: BaseModel, endpoint: str, details: Mapping[str, object] | None
     ) -> None:
         if self.unknown_fields == "ignore":
             return

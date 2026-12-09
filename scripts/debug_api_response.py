@@ -1,8 +1,9 @@
 #!/usr/bin/env python3.12
 """Debug script to check what the API is returning."""
 
-import httpx
 import os
+
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -37,7 +38,9 @@ try:
             print(f"Municipality code: {municipality_reg_num}\n")
 
             # Step 2: Search for parcel
-            print(f"Step 2: Searching for parcel '1122/1' in municipality {municipality_reg_num}...")
+            print(
+                f"Step 2: Searching for parcel '1122/1' in municipality {municipality_reg_num}..."
+            )
             response2 = httpx.get(
                 f"{BASE_URL}/search-cad-parcels/parcel-numbers",
                 params={"search": "1122/1", "municipalityRegNum": municipality_reg_num},

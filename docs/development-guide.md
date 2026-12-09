@@ -44,10 +44,10 @@ pytest api cli mcp
 pytest api --cov=cadastral_api
 
 # Type checking (strict; the same command CI runs)
-mypy api/src cli/src mcp/src mock-server/src
+mypy api/src cli/src mcp/src mock-server/src scripts api/examples
 
-# Linting, including the ban on `Any` in signatures (ANN401)
-ruff check api/src cli/src mcp/src mock-server/src
+# Linting over the whole repository, tests included, with the ban on `Any`
+ruff check .
 ```
 
 Both read their rules from `mypy.ini` and `ruff.toml` at the repository root;

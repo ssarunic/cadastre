@@ -35,6 +35,7 @@ dev = [
     "ruff>=0.9.0",
     "mypy>=1.15.0",
     "types-tabulate",
+    "types-polib",
     "pylint>=3.0.0",
     "polib>=1.2.0",  # documentation build and gate (scripts/build_docs.py)
     # po/*.po also translate click's own messages, which differ between click

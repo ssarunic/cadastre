@@ -5,7 +5,7 @@
 ### Check Everything
 ```bash
 # From repository root
-ruff check api/src cli/src mcp/src mock-server/src && mypy api/src cli/src mcp/src mock-server/src && pylint api/src/cadastral_api cli/src/cadastral_cli mcp/src/cadastral_mcp
+ruff check . && mypy api/src cli/src mcp/src mock-server/src scripts api/examples && pylint api/src/cadastral_api cli/src/cadastral_cli mcp/src/cadastral_mcp
 ```
 
 ### Auto-Fix What You Can
@@ -99,10 +99,10 @@ The type gate is `.github/workflows/typecheck.yml`; pylint is not run in CI.
 
 ```yaml
 - name: ruff
-  run: ruff check api/src cli/src mcp/src mock-server/src
+  run: ruff check .
 
 - name: mypy --strict
-  run: mypy api/src cli/src mcp/src mock-server/src
+  run: mypy api/src cli/src mcp/src mock-server/src scripts api/examples
 
 - name: Lint with pylint
   run: |

@@ -67,7 +67,9 @@ def main() -> None:
 
         if api_data and gis_data:
             print(f"Parcel number: {api_data.parcel_number} (API) vs {gis_data.broj_cestice} (GIS)")
-            print(f"Area: {api_data.area_numeric} m² (API) vs {gis_data.povrsina_graficka} m² (GIS)")
+            print(
+                f"Area: {api_data.area_numeric} m² (API) vs {gis_data.povrsina_graficka} m² (GIS)"
+            )
 
             area_diff = abs(api_data.area_numeric - gis_data.povrsina_graficka)
             area_diff_pct = (area_diff / api_data.area_numeric) * 100
@@ -82,7 +84,10 @@ def main() -> None:
         for parcel_num in parcel_numbers:
             geom = client.get_parcel_geometry(parcel_num, "334979")
             if geom:
-                print(f"✓ {parcel_num:10s} - {geom.povrsina_graficka:8.2f} m² - {geom.coordinate_count:3d} vertices")
+                print(
+                    f"✓ {parcel_num:10s} - {geom.povrsina_graficka:8.2f} m²"
+                    f" - {geom.coordinate_count:3d} vertices"
+                )
             else:
                 print(f"✗ {parcel_num:10s} - Not found")
 

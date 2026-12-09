@@ -24,7 +24,6 @@ from pathlib import Path
 
 import pytest
 from cadastral_api.i18n import set_language
-
 from cadastral_cli import output_keys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

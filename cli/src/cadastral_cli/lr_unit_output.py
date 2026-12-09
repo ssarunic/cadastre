@@ -294,7 +294,7 @@ def print_lr_unit_owner_flags(rows: list[OwnerFlagsRow]) -> None:
             row.name,
             row.condominium_number or row.share_order_number or "-",
             (yes if deceased.likely_deceased else no) if deceased else "-",
-            {True: yes, False: no}.get(flags.address_abroad.abroad, "-"),  # type: ignore[arg-type]
+            "-" if (abroad := flags.address_abroad.abroad) is None else (yes if abroad else no),
             yes if flags.public_body else no,
             _shorten("; ".join(basis), 200),
         )

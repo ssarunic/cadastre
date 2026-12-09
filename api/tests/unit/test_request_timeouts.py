@@ -13,7 +13,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 

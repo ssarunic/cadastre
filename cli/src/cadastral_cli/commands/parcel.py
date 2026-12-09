@@ -1,6 +1,6 @@
 """Parcel information commands for CLI."""
 
-from typing import Any
+
 
 import click
 from cadastral_api import CadastralAPIClient
@@ -61,6 +61,14 @@ JSON file:
   [{"parcel_number": "103/2", "municipality": "SAVAR"}, {"parcel_id": "6564715"}]"""))
 
 
+def _require_municipality(municipality: str | None) -> str:
+    """The --municipality value, required when parcels are given by number."""
+    if not municipality:
+        print_error(_("--municipality is required when parcels are given by number"))
+        raise SystemExit(1)
+    return municipality
+
+
 @click.command("get-parcel", help=_GET_PARCEL_HELP)
 @click.argument("parcels", nargs=-1)
 @click.option(
@@ -115,9 +123,8 @@ def get_parcel(
     if parcels and input_file:
         print_error(_("Cannot use both parcel numbers and --input"))
         raise SystemExit(1)
-    if not input_file and not municipality:
-        print_error(_("--municipality is required when parcels are given by number"))
-        raise SystemExit(1)
+    if not input_file:
+        _require_municipality(municipality)
 
     # A single number is one lookup; several numbers or a file are a list.
     is_list = bool(input_file) or len(parcels) != 1 or "," in parcels[0]
@@ -137,7 +144,7 @@ def get_parcel(
         return
 
     parcel_number = parcels[0]
-    assert municipality is not None
+    municipality = _require_municipality(municipality)
     try:
         with CadastralAPIClient() as client:
             # Resolve municipality
@@ -212,8 +219,7 @@ def _get_parcel_list(
                     )
                 inputs = parse_input_file(input_file)
             else:
-                assert municipality is not None
-                inputs = parse_cli_list(parcels, municipality)
+                inputs = parse_cli_list(parcels, _require_municipality(municipality))
         except ValueError as e:
             print_error(_("Input parsing error: {error}").format(error=str(e)))
             raise SystemExit(1) from e
@@ -273,9 +279,9 @@ def _get_parcel_list(
 
 def _list_geometries(
     client: CadastralAPIClient, summary: ListSummary[ParcelInput, ParcelInfo]
-) -> dict[int, Any]:
+) -> dict[int, ParcelGeometry | None]:
     """Best-effort geometry per successful result (for the map link and --show-geometry)."""
-    geometries: dict[int, Any] = {}
+    geometries: dict[int, ParcelGeometry | None] = {}
     for result in summary.results:
         if not result.ok or result.data is None:
             continue
@@ -296,7 +302,7 @@ def _describe_input(item: ParcelInput) -> str:
 
 def _print_list_details(
     summary: ListSummary[ParcelInput, ParcelInfo],
-    geometries: dict[int, Any],
+    geometries: dict[int, ParcelGeometry | None],
     detail: str,
     show_owners: bool,
     show_geometry: bool,
@@ -397,7 +403,7 @@ def _list_wording() -> ListWording:
 
 def _list_csv_rows(
     summary: ListSummary[ParcelInput, ParcelInfo], show_owners: bool
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     """Flat rows for CSV: the summary record, plus the possessors when asked."""
     rows = []
     for result in summary.results:

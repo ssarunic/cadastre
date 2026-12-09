@@ -1,6 +1,7 @@
 name: Type check
 
-# Strict mypy and ruff over the source of all four projects. The rules live in
+# Strict mypy over the source of all four projects, the scripts and the
+# examples; ruff over the whole repository, tests included. The rules live in
 # two files at the repository root, ruff.toml and mypy.ini, and nowhere else;
 # this workflow only runs them. specs/linting-guide.md explains the rules.
 
@@ -30,9 +31,10 @@ jobs:
           pip install -e "./api[dev]" -e "./cli[dev]" -e "./mcp[dev]"
           pip install -r mock-server/requirements.txt
 
-      # ANN401 bans `Any` in signatures; the rest of the selection is style.
+      # ANN401 and TID251 ban `Any`; the rest of the selection is style and
+      # import order. Tests and scripts have their exemptions in ruff.toml.
       - name: ruff
-        run: ruff check api/src cli/src mcp/src mock-server/src
+        run: ruff check .
 
       - name: mypy --strict
-        run: mypy api/src cli/src mcp/src mock-server/src
+        run: mypy api/src cli/src mcp/src mock-server/src scripts api/examples

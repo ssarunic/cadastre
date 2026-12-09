@@ -1,6 +1,6 @@
 """get-possession-sheet: a possession sheet with its possessors and parcels."""
 
-from typing import Any
+
 
 import click
 from cadastral_api import CadastralAPIClient
@@ -93,7 +93,7 @@ def get_possession_sheet(
         print_output(parcel_rows, output_format="csv", file=output)
         return
 
-    data: dict[str, Any] = {
+    data: dict[str, object] = {
         "possession_sheet_id": sheet.possession_sheet_id,
         "sheet_number": sheet.possession_sheet_number,
         "municipality_code": sheet.cad_municipality_reg_num,

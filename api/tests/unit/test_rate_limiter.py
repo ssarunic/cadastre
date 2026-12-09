@@ -4,7 +4,6 @@ import threading
 import time
 
 import pytest
-
 from cadastral_api.rate_limiter import RateLimiter
 
 
