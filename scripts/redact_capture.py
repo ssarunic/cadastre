@@ -313,7 +313,8 @@ def common_words(capture: dict[str, dict[str, Any]]) -> set[str]:
 
 
 def unit_payload(data: Any) -> dict[str, Any]:
-    return data[0] if isinstance(data, list) else data
+    payload: dict[str, Any] = data[0] if isinstance(data, list) else data
+    return payload
 
 
 def parcel_number_key(number: str) -> tuple[int, int, str]:
@@ -340,7 +341,7 @@ def has_missing_owners(unit: dict[str, Any]) -> bool:
 
 
 def is_ownership_unit(unit: dict[str, Any]) -> bool:
-    return unit["lrUnitTypeId"] == 1
+    return bool(unit["lrUnitTypeId"] == 1)
 
 
 def has_entries(unit: dict[str, Any], sheet: str) -> bool:
@@ -431,7 +432,9 @@ def select_fixtures(capture: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def merge_records(existing: list[dict[str, Any]], new: list[dict[str, Any]], key: str) -> list:
+def merge_records(
+    existing: list[dict[str, Any]], new: list[dict[str, Any]], key: str
+) -> list[dict[str, Any]]:
     """Existing records not superseded (same ``key``) plus the new ones."""
     new_keys = {str(record.get(key)) for record in new}
     kept = [record for record in existing if str(record.get(key)) not in new_keys]

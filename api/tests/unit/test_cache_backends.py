@@ -9,7 +9,6 @@ it gets; equality is the whole contract.
 from __future__ import annotations
 
 import pytest
-
 from cadastral_api.cache import (
     CacheStats,
     MemoryCache,

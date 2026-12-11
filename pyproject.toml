@@ -57,21 +57,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 cadastral_api = ["locale/*/LC_MESSAGES/*.mo"]
 
-[tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W"]
-ignore = []
-
-[tool.mypy]
-python_version = "3.12"
-strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-
 [tool.pytest.ini_options]
 # Every project's suite, so a bare `pytest` from the repository root runs all
 # of them. Two suites contain a `test_file_status.py`; importlib import mode

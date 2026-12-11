@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
 
 
 class ErrorType(str, Enum):
@@ -31,7 +30,7 @@ class CadastralAPIError(Exception):
     def __init__(
         self,
         error_type: ErrorType,
-        details: dict[str, Any] | None = None,
+        details: dict[str, object] | None = None,
         cause: Exception | None = None,
     ) -> None:
         """
@@ -43,9 +42,14 @@ class CadastralAPIError(Exception):
             cause: Original exception that caused this error
         """
         self.error_type = error_type
-        self.details = details or {}
+        self.details: dict[str, object] = dict(details or {})
         self.cause = cause
         super().__init__()
+
+    def detail_text(self, key: str) -> str | None:
+        """A detail as text (numbers converted), or None when it is missing."""
+        value = self.details.get(key)
+        return None if value is None else str(value)
 
     def __str__(self) -> str:
         """Return a human-readable error message."""

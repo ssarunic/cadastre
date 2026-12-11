@@ -27,10 +27,9 @@ from cadastral_api.models.planning_entities import (
     ZoneMatch,
     ZoningStatus,
 )
-from click.testing import CliRunner
-
 from cadastral_cli.commands import zoning as zoning_cmd
 from cadastral_cli.main import cli
+from click.testing import CliRunner
 
 SQUARE = [
     [{"x": 0, "y": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}, {"x": 0, "y": 1}, {"x": 0, "y": 0}]

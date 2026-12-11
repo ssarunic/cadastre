@@ -2,13 +2,17 @@
 
 import json
 import math
-from typing import Any
 
 import click
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError
 from cadastral_api.i18n import _
-from cadastral_api.models.planning_entities import ParcelZoning, ZoneKind, ZoningStatus
+from cadastral_api.models.planning_entities import (
+    ParcelZoning,
+    ZoneKind,
+    ZoneMatch,
+    ZoningStatus,
+)
 from rich.console import Console
 from rich.table import Table
 
@@ -155,20 +159,20 @@ def get_zoning(
         raise SystemExit(1) from e
 
 
-def _zone_rows(zoning: ParcelZoning) -> list[tuple[str, Any]]:
+def _zone_rows(zoning: ParcelZoning) -> list[tuple[str, ZoneMatch]]:
     """Every intersecting zone with its kind of match: above or below the threshold."""
     return [("match", m) for m in zoning.matches] + [
         ("below_threshold", m) for m in zoning.below_threshold
     ]
 
 
-def _zoning_rows(zoning: ParcelZoning) -> list[dict[str, Any]]:
+def _zoning_rows(zoning: ParcelZoning) -> list[dict[str, object]]:
     """One CSV row per intersecting zone (one row with the status when there is none).
 
     Zones under the threshold are rows too, marked in the ``match`` column,
     so a boundary case is never exported as if nothing intersected.
     """
-    base = {
+    base: dict[str, object] = {
         "parcel_number": zoning.parcel_number,
         "municipality_code": zoning.municipality_code,
         "status": zoning.status.value,
@@ -178,7 +182,7 @@ def _zoning_rows(zoning: ParcelZoning) -> list[dict[str, Any]]:
     zone_rows = _zone_rows(zoning)
     if not zone_rows:
         return [base]
-    rows = []
+    rows: list[dict[str, object]] = []
     for kind_of_match, match in zone_rows:
         zone = match.zone
         rows.append(
@@ -199,7 +203,7 @@ def _zoning_rows(zoning: ParcelZoning) -> list[dict[str, Any]]:
     return rows
 
 
-def _zoning_geojson(zoning: ParcelZoning) -> dict[str, Any]:
+def _zoning_geojson(zoning: ParcelZoning) -> dict[str, object]:
     """GeoJSON FeatureCollection of every intersecting zone (EPSG:3765).
 
     Each feature's ``match`` property is ``match`` or ``below_threshold``.

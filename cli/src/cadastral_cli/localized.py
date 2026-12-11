@@ -21,15 +21,18 @@ run the translation scripts, translate the new entry in ``po/hr.po``.
 
 from __future__ import annotations
 
+import gettext
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import lru_cache
-from typing import Any
+from typing import TypeVar
 
 import click
 from cadastral_api import i18n
 from cadastral_api.i18n import SUPPORTED_LANGUAGES, pgettext
 from cadastral_api.utils import fold_text as fold
+
+T = TypeVar("T")
 
 COMMAND_CONTEXT = "command"
 OPTION_CONTEXT = "option"
@@ -172,11 +175,11 @@ METAVARS: dict[str, str] = {
 
 
 @lru_cache(maxsize=None)
-def _catalog(lang: str) -> Any:
+def _catalog(lang: str) -> gettext.NullTranslations:
     return i18n._load_catalog(lang)
 
 
-def _lookup(catalog: Any, context: str, msgid: str) -> str:
+def _lookup(catalog: gettext.NullTranslations, context: str, msgid: str) -> str:
     # Looked up through getattr on purpose: the coverage gate rejects direct
     # pgettext() calls with non-literal arguments, and these are table-driven.
     translate = getattr(catalog, "pgettext")  # noqa: B009
@@ -222,7 +225,7 @@ def option_display(command_path: str, canonical: str) -> str:
     return active_spelling(option_context(command_path, canonical), canonical)
 
 
-class LocalizedChoice(click.Choice):
+class LocalizedChoice(click.Choice[str]):
     """A Choice that accepts and displays localized values (``tablica`` for ``table``)."""
 
     def __init__(self, choices: Iterable[str]) -> None:
@@ -236,7 +239,9 @@ class LocalizedChoice(click.Choice):
     def display(self, canonical: str) -> str:
         return active_spelling(CHOICE_CONTEXT, canonical) if canonical in CHOICES else canonical
 
-    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+    def convert(
+        self, value: object, param: click.Parameter | None, ctx: click.Context | None
+    ) -> str:
         if isinstance(value, str):
             value = self.aliases.get(fold(value), value)
         return super().convert(value, param, ctx)
@@ -264,10 +269,10 @@ class LocalizedOption(click.Option):
     def get_help_record(self, ctx: click.Context) -> tuple[str, str] | None:
         return self._with_active_spellings(lambda: click.Option.get_help_record(self, ctx))
 
-    def get_error_hint(self, ctx: click.Context) -> str:
+    def get_error_hint(self, ctx: click.Context | None) -> str:
         return self._with_active_spellings(lambda: click.Option.get_error_hint(self, ctx))
 
-    def _with_active_spellings(self, render: Any) -> Any:
+    def _with_active_spellings(self, render: Callable[[], T]) -> T:
         saved = (self.opts, self.secondary_opts)
         self.opts = self._display(self._canonical_opts)
         self.secondary_opts = self._display(self._canonical_secondary_opts)
@@ -335,7 +340,7 @@ def _expand(command_path: str, canonical_opts: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-class _LocalizedHelpOption:
+class _LocalizedHelpOption(click.Command):
     """Accept every spelling of ``--help``; name the active one in error hints.
 
     click's usage errors end with "Try '<command> <option>' for help.", and
@@ -349,7 +354,7 @@ class _LocalizedHelpOption:
     _registering_help: bool = False
 
     def get_help_option_names(self, ctx: click.Context) -> list[str]:
-        names = super().get_help_option_names(ctx)  # type: ignore[misc]
+        names = super().get_help_option_names(ctx)
         if self._registering_help:
             return names
         active = active_spelling(OPTION_CONTEXT, "--help")
@@ -358,7 +363,7 @@ class _LocalizedHelpOption:
     def get_help_option(self, ctx: click.Context) -> click.Option | None:
         self._registering_help = True
         try:
-            return super().get_help_option(ctx)  # type: ignore[misc]
+            return super().get_help_option(ctx)
         finally:
             self._registering_help = False
 
@@ -513,7 +518,7 @@ def _localize_choice(choice: LocalizedChoice, value: str) -> str:
     return choice.display(canonical) if canonical in choice.choices else value
 
 
-def alias_table() -> dict[str, Any]:
+def alias_table() -> dict[str, str | dict[str, str]]:
     """Active-language spellings for the documentation build."""
     return {
         "program": program_name(),

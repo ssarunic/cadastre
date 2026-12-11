@@ -17,7 +17,6 @@ from pathlib import Path
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.models.entities import FileStatus, LandRegistryUnitDetailed, ParcelInfo
 from cadastral_api.models.provenance import Provenance
-
 from cadastral_mcp.tools import CadastralTools
 
 REPO = Path(__file__).resolve().parents[2]

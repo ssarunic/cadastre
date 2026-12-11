@@ -23,10 +23,9 @@ sys.path.insert(0, str(REPO / "api" / "src"))
 sys.path.insert(0, str(REPO / "mcp" / "src"))
 
 from cadastral_api import CadastralAPIClient  # noqa: E402
+from cadastral_mcp import http_server, server  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
-
-from cadastral_mcp import http_server, server  # noqa: E402
 
 FIXTURES = REPO / "api" / "src" / "cadastral_api" / "tests" / "fixtures"
 FIXTURE_FOR_PATH = {

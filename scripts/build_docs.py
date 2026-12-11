@@ -42,8 +42,12 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import polib
+
+#: A JSON object: the CLI tree, a command or a parameter of --dump-tree.
+Json = dict[str, Any]
 
 REPO = Path(__file__).resolve().parents[1]
 DOCS_DIR = REPO / "docs"
@@ -248,7 +252,7 @@ REQUIRED_COMMAND_HEADINGS = [
 # ---------------------------------------------------------------------------
 
 
-def _dump_tree(lang: str) -> dict:
+def _dump_tree(lang: str) -> Json:
     """Run inside a subprocess: import the CLI under ``lang`` and describe it."""
     os.environ["CADASTRAL_LANG"] = lang
     import click
@@ -262,9 +266,9 @@ def _dump_tree(lang: str) -> dict:
 
     program = localized.program_name()
 
-    commands: list[dict] = []
+    commands: list[Json] = []
 
-    def describe_param(param: click.Parameter, ctx: click.Context) -> dict:
+    def describe_param(param: click.Parameter, ctx: click.Context) -> Json:
         record = param.get_help_record(ctx) if isinstance(param, click.Option) else None
         opts, secondary = list(param.opts), list(param.secondary_opts)
         if isinstance(param, localized.LocalizedOption):
@@ -302,7 +306,7 @@ def _dump_tree(lang: str) -> dict:
         is_group = isinstance(cmd, click.Group)
         first_paragraph = (cmd.help or "").strip().split("\n\n", 1)[0]
         display_path = localized.active_spelling("command", " ".join(path)) if path else ""
-        entry = {
+        entry: Json = {
             "path": path,
             "name": " ".join(path),
             "display_path": display_path,
@@ -312,15 +316,13 @@ def _dump_tree(lang: str) -> dict:
             "usage": cmd.get_usage(ctx),
             "help_text": cmd.get_help(ctx),
             "params": [describe_param(p, ctx) for p in cmd.params],
-            "subcommands": [],
         }
-        if is_group:
-            for name in sorted(cmd.commands):
-                entry["subcommands"].append(" ".join(path + [name]))
+        subcommands = sorted(cmd.commands) if isinstance(cmd, click.Group) else []
+        entry["subcommands"] = [" ".join(path + [name]) for name in subcommands]
         if path:
             commands.append(entry)
-        if is_group:
-            for name in sorted(cmd.commands):
+        if isinstance(cmd, click.Group):
+            for name in subcommands:
                 walk(cmd.commands[name], path + [name], ctx)
 
     walk(cli, [], None)
@@ -420,7 +422,7 @@ def localize_cmdlines(lang: str, cmdlines: list[str]) -> dict[str, str]:
     return dict(zip(unique, json.loads(result.stdout)))
 
 
-def load_tree(lang: str) -> dict:
+def load_tree(lang: str) -> Json:
     """Describe the CLI as it presents itself under ``lang``."""
     env = _clean_env()
     env["CADASTRAL_LANG"] = lang
@@ -431,17 +433,19 @@ def load_tree(lang: str) -> dict:
         text=True,
         env=env,
     )
-    return json.loads(result.stdout)
+    tree: Json = json.loads(result.stdout)
+    return tree
 
 
-def leaf_commands(tree: dict) -> list[dict]:
+def leaf_commands(tree: Json) -> list[Json]:
     return [c for c in tree["commands"] if not c["is_group"]]
 
 
-def command_by_slug(tree: dict, slug: str) -> dict | None:
+def command_by_slug(tree: Json, slug: str) -> Json | None:
     for command in tree["commands"]:
         if command["slug"] == slug:
-            return command
+            found: Json = command
+            return found
     return None
 
 
@@ -468,7 +472,7 @@ class MockServer:
     def __init__(self) -> None:
         self.port = _free_port()
         self.base_url = f"http://127.0.0.1:{self.port}"
-        self._process: subprocess.Popen | None = None
+        self._process: subprocess.Popen[str] | None = None
 
     def __enter__(self) -> MockServer:
         self._process = subprocess.Popen(
@@ -490,9 +494,10 @@ class MockServer:
             text=True,
         )
         deadline = time.time() + 30
+        process = self._process
         while time.time() < deadline:
-            if self._process.poll() is not None:
-                stderr = self._process.stderr.read() if self._process.stderr else ""
+            if process.poll() is not None:
+                stderr = process.stderr.read() if process.stderr else ""
                 raise RuntimeError(f"mock server exited early:\n{stderr}")
             try:
                 with urllib.request.urlopen(self.base_url + "/", timeout=1):
@@ -787,10 +792,11 @@ def _is_continuation(line: str, min_indent: int) -> bool:
     return not line.lstrip().startswith("<")
 
 
-def is_translatable(block: Block) -> bool:
-    return (
-        block.kind in PROSE_KINDS and bool(block.text) and bool(TRANSLATABLE_RE.search(block.text))
-    )
+def translatable_text(block: Block) -> str | None:
+    """The block's translation unit (msgid), or None when it is not translated."""
+    if block.kind in PROSE_KINDS and block.text and TRANSLATABLE_RE.search(block.text):
+        return block.text
+    return None
 
 
 def render_block(block: Block, text: str | None = None) -> list[str]:
@@ -879,7 +885,7 @@ def page_title(text: str) -> str | None:
     return None
 
 
-def ensure_command_pages(tree_en: dict) -> list[str]:
+def ensure_command_pages(tree_en: Json) -> list[str]:
     """Create skeleton pages for commands that have none. Returns the created paths."""
     created: list[str] = []
     for command in leaf_commands(tree_en):
@@ -893,9 +899,9 @@ def ensure_command_pages(tree_en: dict) -> list[str]:
     return created
 
 
-def _first_example(command: dict) -> str | None:
+def _first_example(command: Json) -> str | None:
     for line in command["help_text"].splitlines():
-        stripped = line.strip()
+        stripped: str = line.strip()
         if stripped.startswith("cadastral "):
             return stripped
     return None
@@ -909,7 +915,7 @@ def _first_example(command: dict) -> str | None:
 @dataclass
 class RenderContext:
     lang: str
-    tree: dict
+    tree: Json
     titles: dict[str, str]  # page rel -> H1 title in this language
     capture: OutputCapture | None
     existing: dict[str, str] = field(default_factory=dict)  # rel -> text on disk (this lang)
@@ -968,7 +974,7 @@ def render_region(kind: str, args: str, rel: str, ctx: RenderContext) -> list[st
     raise ValueError(f"{rel}: unknown generated region '{kind}'")
 
 
-def _page_command(rel: str, ctx: RenderContext) -> dict:
+def _page_command(rel: str, ctx: RenderContext) -> Json:
     slug = Path(rel).stem
     command = command_by_slug(ctx.tree, slug)
     if command is None or not rel.startswith(COMMANDS_DIR_NAME + "/"):
@@ -1039,9 +1045,9 @@ def _render_output(cmdline: str, rel: str, ctx: RenderContext) -> list[str]:
     if ctx.capture is not None:
         text = ctx.capture.run(ctx.lang, cmdline, ctx.examples)
     else:
-        text = _existing_region_body(ctx.existing.get(rel, ""), "output", cmdline)
-        if text is None:
-            text = "(output not captured: run scripts/build_docs.py without --no-output)"
+        text = _existing_region_body(ctx.existing.get(rel, ""), "output", cmdline) or (
+            "(output not captured: run scripts/build_docs.py without --no-output)"
+        )
     return ["```text", *text.splitlines(), "```"]
 
 
@@ -1133,7 +1139,8 @@ def fill_regions(text: str, rel: str, ctx: RenderContext) -> str:
 
 
 def _new_po(lang: str | None) -> polib.POFile:
-    po = polib.POFile(wrapwidth=79)
+    po = polib.POFile()
+    po.wrapwidth = 79
     po.metadata = {
         "Project-Id-Version": "cadastral-docs",
         "MIME-Version": "1.0",
@@ -1149,12 +1156,13 @@ def extract_pot(pages: dict[str, str]) -> polib.POFile:
     index: dict[str, polib.POEntry] = {}
     for rel, text in pages.items():
         for block in parse_blocks(text):
-            if not is_translatable(block):
+            msgid = translatable_text(block)
+            if msgid is None:
                 continue
-            entry = index.get(block.text)  # type: ignore[arg-type]
+            entry = index.get(msgid)
             if entry is None:
-                entry = polib.POEntry(msgid=block.text, msgstr="")
-                index[block.text] = entry  # type: ignore[index]
+                entry = polib.POEntry(msgid=msgid, msgstr="")
+                index[msgid] = entry
                 pot.append(entry)
             entry.occurrences.append((rel, str(block.lineno)))
     return pot
@@ -1202,9 +1210,10 @@ def translate_page(text: str, po: polib.POFile | None) -> str:
     blocks = parse_blocks(text)
     replacements: dict[int, list[str]] = {}
     for index, block in enumerate(blocks):
-        if not is_translatable(block):
+        msgid = translatable_text(block)
+        if msgid is None:
             continue
-        entry = lookup.get(block.text)  # type: ignore[arg-type]
+        entry = lookup.get(msgid)
         if entry is None or not entry.msgstr or "fuzzy" in entry.flags:
             continue
         replacements[index] = render_block(block, entry.msgstr)
@@ -1259,7 +1268,7 @@ def po_status(po: polib.POFile) -> tuple[int, int]:
 
 def render_tree(
     lang: str,
-    tree: dict,
+    tree: Json,
     pages_en: dict[str, str],
     po: polib.POFile | None,
     capture: OutputCapture | None,
@@ -1289,7 +1298,7 @@ def render_tree(
     return rendered
 
 
-def build(capture_output: bool = True, write: bool = True) -> dict:
+def build(capture_output: bool = True, write: bool = True) -> Json:
     """Run the build. Returns what would be written, keyed by absolute path."""
     trees = {lang: load_tree(lang) for lang in TREES}
     created = ensure_command_pages(trees[SOURCE_LANG]) if write else []
@@ -1358,7 +1367,7 @@ def _prune_target_trees(files: dict[Path, str | bytes]) -> None:
                 path.rmdir()
 
 
-def stale_files(result: dict) -> list[str]:
+def stale_files(result: Json) -> list[str]:
     """Paths whose committed content differs from what the build produced."""
     stale: list[str] = []
     for path, content in result["files"].items():

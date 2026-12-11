@@ -7,7 +7,6 @@ from pathlib import Path
 
 from cadastral_api.i18n import set_language
 from cadastral_api.models.entities import LandRegistryUnitDetailed
-
 from cadastral_cli.commands.registry import _format_structured_data
 from cadastral_cli.lr_unit_output import console, print_lr_unit_basic_info
 

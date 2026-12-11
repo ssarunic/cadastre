@@ -1,8 +1,31 @@
 """Pydantic models for GIS spatial data from ATOM feed downloads."""
 
-from typing import Any
+from typing import Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class PolygonGeometry(TypedDict):
+    """A GeoJSON Polygon: outer ring, then holes; positions are [x, y]."""
+
+    type: Literal["Polygon"]
+    coordinates: list[list[list[float]]]
+
+
+class MultiPolygonGeometry(TypedDict):
+    """A GeoJSON MultiPolygon: a list of polygons."""
+
+    type: Literal["MultiPolygon"]
+    coordinates: list[list[list[list[float]]]]
+
+
+class GeoJSONFeature(TypedDict):
+    """A GeoJSON Feature as the SDK writes it (coordinates in EPSG:3765)."""
+
+    type: Literal["Feature"]
+    id: NotRequired[str | None]
+    geometry: PolygonGeometry | MultiPolygonGeometry
+    properties: dict[str, object]
 
 #: Interactive map viewer. Centred links use EPSG:3765 coordinates.
 MAP_BASE_URL = "https://oss.uredjenazemlja.hr/map"
@@ -142,7 +165,7 @@ class ParcelGeometry(BaseModel):
         """
         return build_map_url(self.center, zoom)
 
-    def to_geojson(self, zoom: int = DEFAULT_MAP_ZOOM) -> dict[str, Any]:
+    def to_geojson(self, zoom: int = DEFAULT_MAP_ZOOM) -> GeoJSONFeature:
         """
         Export geometry as a GeoJSON Feature.
 

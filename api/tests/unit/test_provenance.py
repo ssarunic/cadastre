@@ -11,7 +11,6 @@ import re
 from pathlib import Path
 
 import httpx
-
 from cadastral_api import CadastralAPIClient, LandRegistryUnitDetailed, ParcelInfo
 from cadastral_api.models.provenance import Provenance, now_utc_iso
 

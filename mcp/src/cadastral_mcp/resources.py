@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from typing import Any
 
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError
@@ -22,7 +21,7 @@ class CadastralResources:
         """Initialize resources with a cadastral API client."""
         self.client = client
 
-    async def get_parcel_resource(self, parcel_id: str) -> dict[str, Any]:
+    async def get_parcel_resource(self, parcel_id: str) -> dict[str, object]:
         """
         Get full parcel details by parcel ID.
 
@@ -45,7 +44,7 @@ class CadastralResources:
             logger.error(f"Failed to fetch parcel {parcel_id}: {e}", exc_info=True)
             raise ValueError(f"Could not retrieve parcel {parcel_id}. Please verify the ID.") from e
 
-    async def get_municipality_resource(self, code: str) -> dict[str, Any]:
+    async def get_municipality_resource(self, code: str) -> dict[str, object]:
         """
         Get municipality information by registration code.
 
@@ -74,7 +73,7 @@ class CadastralResources:
             logger.error(f"Failed to fetch municipality {code}: {e}", exc_info=True)
             raise ValueError(f"Could not retrieve municipality {code}.") from e
 
-    async def get_office_resource(self, code: str) -> dict[str, Any]:
+    async def get_office_resource(self, code: str) -> dict[str, object]:
         """
         Get cadastral office information by office code.
 

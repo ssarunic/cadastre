@@ -30,14 +30,16 @@ import secrets
 import tempfile
 import threading
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from dotenv import dotenv_values, find_dotenv
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    IdentityAssertionParams,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     TokenError,
@@ -46,7 +48,7 @@ from mcp.server.auth.provider import (
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import AnyHttpUrl
+from pydantic import AnyHttpUrl, BaseModel, JsonValue, TypeAdapter
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -120,6 +122,42 @@ class KeyStore:
         return str(self.env_file) if self.env_file else f"${KEYS_VARIABLE}"
 
 
+#: A stored record: a JSON object. Readers validate it with the models below.
+Record = dict[str, JsonValue]
+
+#: The store file: collection -> key -> record.
+_STORE_FILE = TypeAdapter(dict[str, dict[str, Record]])
+
+
+class _TokenRecord(BaseModel):
+    """An access or refresh token as the store keeps it."""
+
+    client_id: str
+    scopes: list[str]
+    expires_at: float
+    resource: str | None = None
+    subject: str | None = None
+    access_token: str | None = None  # on a refresh token: its access token
+    refresh_token: str | None = None  # on an access token: its refresh token
+
+
+class _ClientRecord(BaseModel):
+    """A registered client as the store keeps it."""
+
+    info: dict[str, JsonValue]
+    registered_at: float = 0.0
+
+
+@dataclass(frozen=True)
+class _PendingLogin:
+    """An authorization request waiting for the person to log in."""
+
+    client_id: str
+    client_name: str | None
+    params: AuthorizationParams
+    expires_at: float
+
+
 class AuthStore:
     """Registered clients and issued tokens, in one JSON file.
 
@@ -132,18 +170,18 @@ class AuthStore:
     def __init__(self, path: Path | None) -> None:
         self.path = path
         self._lock = threading.Lock()
-        self._data: dict[str, dict[str, Any]] = {name: {} for name in self.COLLECTIONS}
+        self._data: dict[str, dict[str, Record]] = {name: {} for name in self.COLLECTIONS}
         if path is not None and path.exists():
-            loaded = json.loads(path.read_text("utf-8"))
+            loaded = _STORE_FILE.validate_json(path.read_bytes())
             for name in self.COLLECTIONS:
                 self._data[name] = dict(loaded.get(name, {}))
 
-    def get(self, collection: str, key: str) -> dict[str, Any] | None:
+    def get(self, collection: str, key: str) -> Record | None:
         with self._lock:
             record = self._data[collection].get(key)
             return dict(record) if record is not None else None
 
-    def put(self, collection: str, key: str, record: dict[str, Any]) -> None:
+    def put(self, collection: str, key: str, record: Record) -> None:
         with self._lock:
             self._data[collection][key] = record
             self._save()
@@ -153,7 +191,7 @@ class AuthStore:
             if self._data[collection].pop(key, None) is not None:
                 self._save()
 
-    def records(self, collection: str) -> dict[str, dict[str, Any]]:
+    def records(self, collection: str) -> dict[str, Record]:
         with self._lock:
             return {key: dict(record) for key, record in self._data[collection].items()}
 
@@ -174,9 +212,9 @@ class AuthStore:
         os.replace(tmp, self.path)
 
 
-def _expired(record: dict[str, Any]) -> bool:
+def _expired(record: Mapping[str, JsonValue]) -> bool:
     expires_at = record.get("expires_at")
-    return expires_at is not None and expires_at < time.time()
+    return isinstance(expires_at, (int, float)) and expires_at < time.time()
 
 
 class KeyAuthProvider(
@@ -195,7 +233,7 @@ class KeyAuthProvider(
         self.keys = keys
         self.store = store
         self.public_url = public_url.rstrip("/")
-        self._pending: dict[str, dict[str, Any]] = {}
+        self._pending: dict[str, _PendingLogin] = {}
         self._pending_lock = threading.Lock()
 
     # -- bearer tokens -------------------------------------------------------
@@ -204,26 +242,29 @@ class KeyAuthProvider(
         """A key itself, or an access token issued to one that is still listed."""
         if self.keys.is_valid(token):
             return AccessToken(token=token, client_id="key", scopes=[], subject=key_id(token))
-        record = self.store.get("access_tokens", token)
-        if record is None:
+        raw = self.store.get("access_tokens", token)
+        if raw is None:
             return None
-        if _expired(record) or not self.keys.is_valid_id(record["subject"]):
+        record = _TokenRecord.model_validate(raw)
+        if _expired(raw) or not self.keys.is_valid_id(record.subject or ""):
             self.store.delete("access_tokens", token)
             return None
         return AccessToken(
             token=token,
-            client_id=record["client_id"],
-            scopes=record["scopes"],
-            expires_at=int(record["expires_at"]),
-            resource=record.get("resource"),
-            subject=record["subject"],
+            client_id=record.client_id,
+            scopes=record.scopes,
+            expires_at=int(record.expires_at),
+            resource=record.resource,
+            subject=record.subject,
         )
 
     # -- clients ----------------------------------------------------------------
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
-        record = self.store.get("clients", client_id)
-        return OAuthClientInformationFull.model_validate(record["info"]) if record else None
+        raw = self.store.get("clients", client_id)
+        if raw is None:
+            return None
+        return OAuthClientInformationFull.model_validate(_ClientRecord.model_validate(raw).info)
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         self.sweep()
@@ -246,13 +287,13 @@ class KeyAuthProvider(
             expired = [k for k, r in self.store.records(collection).items() if _expired(r)]
             self.store.delete_many(collection, expired)
         in_use = {
-            record["client_id"]
+            _TokenRecord.model_validate(record).client_id
             for collection in ("access_tokens", "refresh_tokens")
             for record in self.store.records(collection).values()
         }
         unused = sorted(
             (
-                (record.get("registered_at", 0.0), client_id)
+                (_ClientRecord.model_validate(record).registered_at, client_id)
                 for client_id, record in self.store.records("clients").items()
                 if client_id not in in_use
             ),
@@ -272,20 +313,20 @@ class KeyAuthProvider(
         txn = secrets.token_urlsafe(32)
         with self._pending_lock:
             now = time.time()
-            for stale in [k for k, v in self._pending.items() if v["expires_at"] < now]:
+            for stale in [k for k, v in self._pending.items() if v.expires_at < now]:
                 del self._pending[stale]
-            self._pending[txn] = {
-                "client_id": client.client_id,
-                "client_name": client.client_name,
-                "params": params.model_dump(mode="json"),
-                "expires_at": now + LOGIN_TTL,
-            }
+            self._pending[txn] = _PendingLogin(
+                client_id=client.client_id,
+                client_name=client.client_name,
+                params=params,
+                expires_at=now + LOGIN_TTL,
+            )
         return f"{self.public_url}{LOGIN_PATH}?txn={txn}"
 
-    def _take_pending(self, txn: str) -> dict[str, Any] | None:
+    def _take_pending(self, txn: str) -> _PendingLogin | None:
         with self._pending_lock:
             pending = self._pending.get(txn)
-            if pending is None or pending["expires_at"] < time.time():
+            if pending is None or pending.expires_at < time.time():
                 self._pending.pop(txn, None)
                 return None
             return pending
@@ -293,15 +334,15 @@ class KeyAuthProvider(
     def add_routes(self, mcp_server: MCPServer) -> None:
         """Register the login page on the server (public routes, like /health)."""
 
-        @mcp_server.custom_route(LOGIN_PATH, methods=["GET"])  # type: ignore[misc]
+        @mcp_server.custom_route(LOGIN_PATH, methods=["GET"])  # type: ignore[untyped-decorator]
         async def login_form(request: Request) -> Response:
             txn = request.query_params.get("txn", "")
             pending = self._take_pending(txn)
             if pending is None:
                 return _login_page(None, None, EXPIRED_LOGIN, 400)
-            return _login_page(txn, pending["client_name"], None, 200)
+            return _login_page(txn, pending.client_name, None, 200)
 
-        @mcp_server.custom_route(LOGIN_PATH, methods=["POST"])  # type: ignore[misc]
+        @mcp_server.custom_route(LOGIN_PATH, methods=["POST"])  # type: ignore[untyped-decorator]
         async def login_submit(request: Request) -> Response:
             form = await request.form()
             txn = str(form.get("txn", ""))
@@ -310,18 +351,18 @@ class KeyAuthProvider(
             if pending is None:
                 return _login_page(None, None, EXPIRED_LOGIN, 400)
             if not self.keys.is_valid(key):
-                logger.warning("Login refused for client %s: unknown key", pending["client_id"])
-                return _login_page(txn, pending["client_name"], "That key is not valid.", 403)
+                logger.warning("Login refused for client %s: unknown key", pending.client_id)
+                return _login_page(txn, pending.client_name, "That key is not valid.", 403)
             with self._pending_lock:
                 self._pending.pop(txn, None)
-            params = AuthorizationParams.model_validate(pending["params"])
+            params = pending.params
             code = secrets.token_urlsafe(32)
             self.store.put(
                 "codes",
                 code,
                 {
-                    "client_id": pending["client_id"],
-                    "scopes": params.scopes or [],
+                    "client_id": pending.client_id,
+                    "scopes": list(params.scopes or []),
                     "expires_at": time.time() + AUTHORIZATION_CODE_TTL,
                     "code_challenge": params.code_challenge,
                     "redirect_uri": str(params.redirect_uri),
@@ -330,7 +371,7 @@ class KeyAuthProvider(
                     "subject": key_id(key),
                 },
             )
-            logger.info("Login accepted for client %s (key %s)", pending["client_id"], key_id(key))
+            logger.info("Login accepted for client %s (key %s)", pending.client_id, key_id(key))
             location = construct_redirect_uri(
                 str(params.redirect_uri), code=code, state=params.state
             )
@@ -347,7 +388,7 @@ class KeyAuthProvider(
         if _expired(record):
             self.store.delete("codes", authorization_code)
             return None
-        return AuthorizationCode(code=authorization_code, **record)
+        return AuthorizationCode.model_validate({"code": authorization_code, **record})
 
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
@@ -363,28 +404,26 @@ class KeyAuthProvider(
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshToken | None:
-        record = self.store.get("refresh_tokens", refresh_token)
-        if record is None:
+        raw = self.store.get("refresh_tokens", refresh_token)
+        if raw is None:
             return None
-        if _expired(record):
+        if _expired(raw):
             self.store.delete("refresh_tokens", refresh_token)
             return None
+        record = _TokenRecord.model_validate(raw)
         return RefreshToken(
             token=refresh_token,
-            client_id=record["client_id"],
-            scopes=record["scopes"],
-            expires_at=int(record["expires_at"]),
-            resource=record.get("resource"),
-            subject=record["subject"],
+            client_id=record.client_id,
+            scopes=record.scopes,
+            expires_at=int(record.expires_at),
+            resource=record.resource,
+            subject=record.subject,
         )
 
     async def exchange_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]
     ) -> OAuthToken:
-        record = self.store.get("refresh_tokens", refresh_token.token) or {}
-        self.store.delete("refresh_tokens", refresh_token.token)
-        if access := record.get("access_token"):
-            self.store.delete("access_tokens", access)
+        self._delete_token("refresh_tokens", refresh_token.token)
         subject = refresh_token.subject or ""
         if not self.keys.is_valid_id(subject):
             raise TokenError(
@@ -394,17 +433,25 @@ class KeyAuthProvider(
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         if isinstance(token, RefreshToken):
-            record = self.store.get("refresh_tokens", token.token) or {}
-            self.store.delete("refresh_tokens", token.token)
-            if access := record.get("access_token"):
-                self.store.delete("access_tokens", access)
+            self._delete_token("refresh_tokens", token.token)
         else:
-            record = self.store.get("access_tokens", token.token) or {}
-            self.store.delete("access_tokens", token.token)
-            if refresh := record.get("refresh_token"):
-                self.store.delete("refresh_tokens", refresh)
+            self._delete_token("access_tokens", token.token)
 
-    async def exchange_identity_assertion(self, *args: Any, **kwargs: Any) -> OAuthToken:
+    def _delete_token(self, collection: str, token: str) -> None:
+        """Delete a token and the access or refresh token issued with it."""
+        raw = self.store.get(collection, token)
+        self.store.delete(collection, token)
+        if raw is None:
+            return
+        record = _TokenRecord.model_validate(raw)
+        if record.access_token:
+            self.store.delete("access_tokens", record.access_token)
+        if record.refresh_token:
+            self.store.delete("refresh_tokens", record.refresh_token)
+
+    async def exchange_identity_assertion(
+        self, client: OAuthClientInformationFull, params: IdentityAssertionParams
+    ) -> OAuthToken:
         raise NotImplementedError("identity assertion is not offered")
 
     def _issue(
@@ -415,26 +462,26 @@ class KeyAuthProvider(
         self.store.put(
             "access_tokens",
             access,
-            {
-                "client_id": client_id,
-                "scopes": scopes,
-                "expires_at": now + ACCESS_TOKEN_TTL,
-                "resource": resource,
-                "subject": subject,
-                "refresh_token": refresh,
-            },
+            _TokenRecord(
+                client_id=client_id,
+                scopes=scopes,
+                expires_at=now + ACCESS_TOKEN_TTL,
+                resource=resource,
+                subject=subject,
+                refresh_token=refresh,
+            ).model_dump(mode="json", exclude_none=True),
         )
         self.store.put(
             "refresh_tokens",
             refresh,
-            {
-                "client_id": client_id,
-                "scopes": scopes,
-                "expires_at": now + REFRESH_TOKEN_TTL,
-                "resource": resource,
-                "subject": subject,
-                "access_token": access,
-            },
+            _TokenRecord(
+                client_id=client_id,
+                scopes=scopes,
+                expires_at=now + REFRESH_TOKEN_TTL,
+                resource=resource,
+                subject=subject,
+                access_token=access,
+            ).model_dump(mode="json", exclude_none=True),
         )
         return OAuthToken(
             access_token=access,

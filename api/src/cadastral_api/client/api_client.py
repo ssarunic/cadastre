@@ -21,14 +21,14 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Literal, Protocol, TypeGuard, TypeVar, get_args
 
 import httpx
 from dotenv import load_dotenv
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from ..cache import Fetched, Inflight, ResponseCache
 from ..cache import from_config as cache_from_config
@@ -50,6 +50,7 @@ from ..models import (
     PossessionSheetSearchResult,
     SearchedParcel,
 )
+from ..models.entities import OwnerRow
 from ..models.gis_entities import ParcelGeometry
 from ..models.planning_entities import ParcelZoning
 from ..models.provenance import Provenance, Register, now_utc_iso
@@ -63,7 +64,11 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 UnknownFieldsPolicy = Literal["warn", "ignore", "error"]
-UNKNOWN_FIELDS_POLICIES: tuple[str, ...] = ("warn", "ignore", "error")
+UNKNOWN_FIELDS_POLICIES: tuple[UnknownFieldsPolicy, ...] = get_args(UnknownFieldsPolicy)
+
+
+def _is_unknown_fields_policy(value: str) -> TypeGuard[UnknownFieldsPolicy]:
+    return value in UNKNOWN_FIELDS_POLICIES
 
 # Unknown key paths already reported by this process (logged once each).
 _REPORTED_UNKNOWN_FIELDS: set[str] = set()
@@ -143,14 +148,14 @@ class PossessionSheetParcels:
                 return unit
         return None
 
-    def owner_rows(self) -> list[dict[str, Any]]:
+    def owner_rows(self) -> list[OwnerRow]:
         """The registered owners the parcel search inlined (harmonized parcels), unit read once.
 
         Rows in the canonical owner shape of ``OwnershipSheetB.owner_rows``;
         empty when no parcel carries an inline unit with sheet B.
         """
         seen: set[tuple[str, int]] = set()
-        rows: list[dict[str, Any]] = []
+        rows: list[OwnerRow] = []
         for parcel in self.parcels:
             unit = parcel.lr_unit
             if unit is None or unit.ownership_sheet_b is None:
@@ -247,11 +252,11 @@ class CadastralAPIClient:
             else max(self.timeout, self.LONG_READ_TIMEOUT)
         )
         policy = unknown_fields or self.DEFAULT_UNKNOWN_FIELDS
-        if policy not in UNKNOWN_FIELDS_POLICIES:
+        if not _is_unknown_fields_policy(policy):
             raise ValueError(
                 f"unknown_fields must be one of {UNKNOWN_FIELDS_POLICIES}, got {policy!r}"
             )
-        self.unknown_fields: UnknownFieldsPolicy = policy  # type: ignore[assignment]
+        self.unknown_fields: UnknownFieldsPolicy = policy
         self._limiter = RateLimiter(self.rate_limit)
         # Per-file parsers and indexes, built once; the lock keeps two
         # threads asking for the same municipality from both parsing it.
@@ -313,10 +318,10 @@ class CadastralAPIClient:
         endpoint: str,
         params: dict[str, str] | None = None,
         *,
-        json_body: dict | None = None,
+        json_body: Mapping[str, JsonValue] | None = None,
         read_timeout: float | None = None,
         retry_count: int = 0,
-    ) -> dict:
+    ) -> JsonValue:
         """
         Make an HTTP request with rate limiting and retry logic.
 
@@ -344,7 +349,7 @@ class CadastralAPIClient:
         if read_timeout is not None:
             timeout = httpx.Timeout(self.timeout, read=read_timeout)
 
-        def retry() -> dict:
+        def retry() -> JsonValue:
             return self._request(
                 endpoint,
                 params,
@@ -401,7 +406,8 @@ class CadastralAPIClient:
                     },
                 )
 
-            return response.json()
+            decoded: JsonValue = response.json()  # json.loads yields only JSON values
+            return decoded
 
         except httpx.TimeoutException as e:
             raise CadastralAPIError(
@@ -437,11 +443,11 @@ class CadastralAPIClient:
 
     def _fetch(
         self,
-        parse: Callable[[Any], T],
+        parse: Callable[[JsonValue], T],
         endpoint: str,
         params: dict[str, str] | None = None,
         *,
-        json_body: dict[str, Any] | None = None,
+        json_body: Mapping[str, JsonValue] | None = None,
         read_timeout: float | None = None,
         use_cache: bool = True,
     ) -> tuple[T, Fetched]:
@@ -491,7 +497,7 @@ class CadastralAPIClient:
 
     def _fetch_record(
         self,
-        parse: Callable[[Any], R],
+        parse: Callable[[JsonValue], R],
         endpoint: str,
         params: dict[str, str],
         register: Register,
@@ -532,7 +538,7 @@ class CadastralAPIClient:
         key: str,
         endpoint: str,
         data_class: cache_policy.ClassPolicy,
-        body: Any,
+        body: JsonValue,
         fetched_at: str,
     ) -> None:
         try:
@@ -583,7 +589,11 @@ class CadastralAPIClient:
     # ------------------------------------------------------------------
 
     def _parse(
-        self, model: type[M], data: Any, endpoint: str, details: dict[str, Any] | None = None
+        self,
+        model: type[M],
+        data: JsonValue,
+        endpoint: str,
+        details: Mapping[str, object] | None = None,
     ) -> M:
         """Validate one server object into ``model`` and apply the unknown-fields policy."""
         try:
@@ -598,7 +608,11 @@ class CadastralAPIClient:
         return instance
 
     def _parse_list(
-        self, model: type[M], data: Any, endpoint: str, details: dict[str, Any] | None = None
+        self,
+        model: type[M],
+        data: JsonValue,
+        endpoint: str,
+        details: Mapping[str, object] | None = None,
     ) -> list[M]:
         """Validate a list response; the unknown-fields policy applies to every item."""
         if not isinstance(data, list):
@@ -609,7 +623,7 @@ class CadastralAPIClient:
         return [self._parse(model, item, endpoint, details) for item in data]
 
     def _check_unknown_fields(
-        self, instance: BaseModel, endpoint: str, details: dict[str, Any] | None
+        self, instance: BaseModel, endpoint: str, details: Mapping[str, object] | None
     ) -> None:
         if self.unknown_fields == "ignore":
             return
@@ -649,7 +663,7 @@ class CadastralAPIClient:
         """
         endpoint = "/search-cad-parcels/offices"
 
-        def parse(body: Any) -> list[CadastralOffice]:
+        def parse(body: JsonValue) -> list[CadastralOffice]:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.INVALID_RESPONSE,
@@ -708,7 +722,7 @@ class CadastralAPIClient:
         if department_id:
             params["departmentId"] = str(department_id)
 
-        def parse(body: Any) -> list[MunicipalitySearchResult]:
+        def parse(body: JsonValue) -> list[MunicipalitySearchResult]:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.MUNICIPALITY_NOT_FOUND,
@@ -752,7 +766,7 @@ class CadastralAPIClient:
             "municipalityRegNum": municipality_reg_num,
         }
 
-        def parse(body: Any) -> list[ParcelSearchResult]:
+        def parse(body: JsonValue) -> list[ParcelSearchResult]:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.PARCEL_NOT_FOUND,
@@ -981,7 +995,7 @@ class CadastralAPIClient:
         endpoint = "/cad/parcel-info"
         params = {"parcelId": str(parcel_id)}
 
-        def parse(body: Any) -> ParcelInfo:
+        def parse(body: JsonValue) -> ParcelInfo:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.INVALID_RESPONSE,
@@ -1019,7 +1033,7 @@ class CadastralAPIClient:
         endpoint = "/cad/possession-sheet"
         params = {"possessionSheetId": str(possession_sheet_id)}
 
-        def parse(body: Any) -> PossessionSheet:
+        def parse(body: JsonValue) -> PossessionSheet:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.POSSESSION_SHEET_NOT_FOUND,
@@ -1052,7 +1066,7 @@ class CadastralAPIClient:
             "cadMunicipalityId": str(cad_municipality_id),
         }
 
-        def parse(body: Any) -> PossessionSheet:
+        def parse(body: JsonValue) -> PossessionSheet:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.POSSESSION_SHEET_NOT_FOUND,
@@ -1079,7 +1093,7 @@ class CadastralAPIClient:
         endpoint = "/cad/cad-parcels-search-data"
         params = {"possessionSheetId": str(possession_sheet_id)}
 
-        def parse(body: Any) -> PossessionSheetSearchData:
+        def parse(body: JsonValue) -> PossessionSheetSearchData:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.POSSESSION_SHEET_NOT_FOUND,
@@ -1137,7 +1151,7 @@ class CadastralAPIClient:
             if possession_sheet_number
             else "",
         }
-        def parse(data: Any) -> list[SearchedParcel]:
+        def parse(data: JsonValue) -> list[SearchedParcel]:
             return self._parse_list(SearchedParcel, data, endpoint, body) if data else []
 
         records, fetched = self._fetch(parse, endpoint, json_body=body)
@@ -1438,7 +1452,7 @@ class CadastralAPIClient:
             "historicalOverview": str(historical_overview).lower(),
         }
 
-        def parse(body: Any) -> LandRegistryUnitDetailed:
+        def parse(body: JsonValue) -> LandRegistryUnitDetailed:
             if not body:
                 raise CadastralAPIError(
                     error_type=ErrorType.LR_UNIT_NOT_FOUND,
@@ -1625,7 +1639,7 @@ class CadastralAPIClient:
             return None
         code, order_number, year = parts
 
-        def parse(body: Any) -> FileStatus | None:
+        def parse(body: JsonValue) -> FileStatus | None:
             # The endpoint answers an unknown file with an empty object, not a 404.
             if not body:
                 return None

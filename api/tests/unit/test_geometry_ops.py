@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 
 import pytest
-
 from cadastral_api.gis.geometry_ops import (
     parse_ring,
     point_ring_distance,

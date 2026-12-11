@@ -16,10 +16,9 @@ from __future__ import annotations
 import click
 import pytest
 from cadastral_api.i18n import SUPPORTED_LANGUAGES, set_language
-from click.testing import CliRunner
-
 from cadastral_cli import localized
 from cadastral_cli.main import cli
+from click.testing import CliRunner
 
 
 def _walk(group: click.Group, path: str = "") -> list[tuple[str, click.Command]]:

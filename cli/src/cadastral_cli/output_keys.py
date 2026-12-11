@@ -23,12 +23,14 @@ standard format and is never localized.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
-from typing import Any
+from typing import overload
 
 from cadastral_api.i18n import SUPPORTED_LANGUAGES, pgettext
+from cadastral_api.utils import fold_text as fold
 
-from cadastral_cli.localized import _catalog, _lookup, active_spelling, fold
+from cadastral_cli.localized import _catalog, _lookup, active_spelling
 
 KEY_CONTEXT = "key"
 
@@ -296,10 +298,16 @@ def canonical_key(key: str) -> str:
     return _canonical_map().get(fold(key), key)
 
 
-def localize_keys(data: Any, parent: str | None = None, data_keyed: bool = False) -> Any:
+@overload
+def localize_keys(
+    data: Mapping[str, object], parent: str | None = None, data_keyed: bool = False
+) -> dict[str, object]: ...
+@overload
+def localize_keys(data: object, parent: str | None = None, data_keyed: bool = False) -> object: ...
+def localize_keys(data: object, parent: str | None = None, data_keyed: bool = False) -> object:
     """Rewrite the dict keys of ``data`` (recursively) into the active language."""
     if isinstance(data, dict):
-        out: dict[str, Any] = {}
+        out: dict[str, object] = {}
         for key, value in data.items():
             child_data_keyed = key in DATA_KEYED
             if data_keyed or not isinstance(key, str):
@@ -313,10 +321,14 @@ def localize_keys(data: Any, parent: str | None = None, data_keyed: bool = False
     return data
 
 
-def canonical_keys(data: Any, data_keyed: bool = False) -> Any:
+@overload
+def canonical_keys(data: Mapping[str, object], data_keyed: bool = False) -> dict[str, object]: ...
+@overload
+def canonical_keys(data: object, data_keyed: bool = False) -> object: ...
+def canonical_keys(data: object, data_keyed: bool = False) -> object:
     """Rewrite the dict keys of ``data`` (recursively) back to the canonical keys."""
     if isinstance(data, dict):
-        out: dict[str, Any] = {}
+        out: dict[str, object] = {}
         for key, value in data.items():
             canonical = key if data_keyed or not isinstance(key, str) else canonical_key(key)
             out[canonical] = canonical_keys(value, canonical in DATA_KEYED)

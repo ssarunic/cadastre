@@ -49,18 +49,8 @@ def cache_list(ctx: click.Context) -> None:
             # Find cached municipalities
             entries = client.gis_cache.cached_municipalities()
             total_size = sum(entry.size_bytes for entry in entries)
-            cached = [
-                {
-                    "municipality": entry.municipality_reg_num,
-                    "size": entry.size_bytes,
-                    "last_modified": (
-                        entry.downloaded_at.strftime("%Y-%m-%d %H:%M")
-                        if entry.downloaded_at
-                        else _("N/A")
-                    ),
-                }
-                for entry in entries
-            ]
+            # Sorted by municipality code
+            cached = sorted(entries, key=lambda entry: entry.municipality_reg_num)
 
             if not cached:
                 console.print(_("Cache is empty"), style="yellow")
@@ -69,9 +59,6 @@ def cache_list(ctx: click.Context) -> None:
                     style="dim",
                 )
                 return
-
-            # Sort by municipality code
-            cached.sort(key=lambda x: x["municipality"])
 
             console.print(_("\nCached GIS Data ({count} municipalities):\n").format(
                 count=len(cached)
@@ -82,12 +69,16 @@ def cache_list(ctx: click.Context) -> None:
             table.add_column(_("Size"), justify="right")
             table.add_column(_("Last Modified"))
 
-            for item in cached:
-                size_kb = item["size"] / 1024
+            for entry in cached:
+                size_kb = entry.size_bytes / 1024
                 table.add_row(
-                    item["municipality"],
+                    entry.municipality_reg_num,
                     f"{size_kb:.1f} KB" if size_kb < 1024 else f"{size_kb/1024:.1f} MB",
-                    item["last_modified"]
+                    (
+                        entry.downloaded_at.strftime("%Y-%m-%d %H:%M")
+                        if entry.downloaded_at
+                        else _("N/A")
+                    ),
                 )
 
             console.print(table)
@@ -148,7 +139,7 @@ def cache_clear(ctx: click.Context, municipality: str | None, clear_all: bool, f
                     size=f"{total_size / 1024 / 1024:.1f}"
                 ))
 
-            else:
+            elif municipality:
                 # Clear specific municipality
                 municipality_code = _resolve_municipality(client, municipality)
 

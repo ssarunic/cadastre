@@ -10,6 +10,45 @@ number and one tag.
 
 ## [Unreleased]
 
+### Added
+
+- SDK, CLI and MCP server: the packages ship a `py.typed` marker (PEP 561),
+  so mypy and pyright read their annotations instead of treating them as
+  untyped.
+- SDK: typed row shapes for the plain-dict views, exported from
+  `cadastral_api.models`: `OwnerRow` (`owner_rows()`), `ShareEntryRow`
+  (`share_entry_rows()`), `EntryRow` (`entry_row()`), `LRUnitSummary`
+  (`LandRegistryUnitDetailed.summary()`) and `FractionDict` (the
+  `{num, den, decimal}` shares). The dicts themselves are unchanged.
+- SDK: `GeoJSONFeature`, `PolygonGeometry` and `MultiPolygonGeometry`
+  (`cadastral_api.models`), the return types of `ParcelGeometry.to_geojson()`
+  and `PlanningZone.to_geojson()`; `BlockerEntry`
+  (`cadastral_api.analysis.sale_blockers`), the type of `Blocker.entry`.
+- SDK: `CadastralAPIError.detail_text(key)`, a detail value as text (or
+  None).
+
+### Changed
+
+- SDK: a share fraction's `decimal` is always a number (it was `None` for a
+  share with a negative denominator).
+- CLI: a JSON input file may give `parcel_number`, `parcel_id` or
+  `municipality` as a number (`"parcel_id": 123`); any other non-text value
+  is reported as an input error instead of failing with a Python exception.
+- SDK: a building-areas WFS feature the zone model rejects is an
+  `INVALID_RESPONSE` error (`details["reason"] == "invalid_feature"`)
+  instead of a Python exception.
+- Development: strict mypy and ruff run in CI, configured once in `mypy.ini`
+  and `ruff.toml` at the repository root (`specs/linting-guide.md`, "Type
+  Safety"). `Any` is banned in signatures and in containers; mypy covers the
+  four projects, `scripts/` and `api/examples/`, ruff the whole repository
+  including the tests.
+
+### Fixed
+
+- `scripts/capture_api_sample.py` runs again (it called client methods that
+  no longer exist), and `api/examples/basic_usage.py` calls `find_parcel`
+  (it called a `search_parcel` method that never existed).
+
 ## [0.4.0] - 2026-09-29
 
 ### Added
