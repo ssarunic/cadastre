@@ -26,6 +26,7 @@ sys.path.insert(0, str(REPO / "api" / "src"))
 sys.path.insert(0, str(REPO / "mcp" / "src"))
 
 from cadastral_api import CadastralAPIClient  # noqa: E402
+from cadastral_mcp import auth, http_server, server  # noqa: E402
 from mcp.client.auth import OAuthClientProvider, TokenStorage  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
@@ -35,8 +36,6 @@ from mcp.shared.auth import (  # noqa: E402
     OAuthClientMetadata,
     OAuthToken,
 )
-
-from cadastral_mcp import auth, http_server, server  # noqa: E402
 
 FIXTURES = REPO / "api" / "src" / "cadastral_api" / "tests" / "fixtures"
 KEY_A = "11111111-aaaa-4aaa-8aaa-111111111111"

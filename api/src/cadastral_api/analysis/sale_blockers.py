@@ -22,8 +22,8 @@ request is) is passed in when the caller has fetched it.
 from __future__ import annotations
 
 import re
-from datetime import date
-from typing import Any, Literal
+from datetime import date, datetime
+from typing import Literal, TypedDict, TypeGuard, get_args
 
 from pydantic import BaseModel, Field
 
@@ -59,6 +59,10 @@ BlockerKind = Literal[
     "other_annotation",
 ]
 Severity = Literal["blocking", "conditional", "informational"]
+
+
+def _is_severity(value: str) -> TypeGuard[Severity]:
+    return value in get_args(Severity)
 Scope = Literal["unit", "share"]
 Verdict = Literal["clear", "conditional", "blocked"]
 BlockerSource = Literal[
@@ -165,6 +169,15 @@ _PLUMB_MARK_RE = re.compile(r"[()\s]")
 _CADASTRE_CASE_RE = re.compile(r"UP/I\s*-?\s*932", re.IGNORECASE)
 
 
+class BlockerEntry(TypedDict):
+    """The source entry of a blocker: order number, date, diary number, action."""
+
+    order_number: str
+    entry_date: str | None
+    diary_number: str | None
+    action_type: str | None
+
+
 class Blocker(BaseModel):
     """One thing registered against the unit that bears on a sale."""
 
@@ -180,7 +193,7 @@ class Blocker(BaseModel):
     source: BlockerSource
     description: str = Field(description="The entry text, shortened, or a note")
     basis: str = Field(description="The pattern or rule the classification rests on")
-    entry: dict[str, Any] | None = Field(
+    entry: BlockerEntry | None = Field(
         default=None,
         description="order_number, entry_date, diary_number, action_type of the source entry",
     )
@@ -244,11 +257,11 @@ def resolve_severities(overrides: dict[str, str] | None) -> dict[str, Severity]:
             raise ValueError(
                 f"unknown blocker kind {kind!r}; the kinds are {', '.join(DEFAULT_SEVERITY)}"
             )
-        if severity not in ("blocking", "conditional", "informational"):
+        if not _is_severity(severity):
             raise ValueError(
                 f"the severity of {kind!r} must be blocking, conditional or informational"
             )
-        resolved[kind] = severity  # type: ignore[assignment]
+        resolved[kind] = severity
     return resolved
 
 
@@ -299,7 +312,7 @@ def blocker_identity(blocker: Blocker) -> tuple[str, str, str | None, str | None
         blocker.scope,
         blocker.share_order_number,
         blocker.condominium_unit,
-        blocker.file_number or (blocker.entry or {}).get("order_number"),
+        blocker.file_number or (blocker.entry["order_number"] if blocker.entry else None),
     )
 
 
@@ -319,7 +332,7 @@ def _shorten(text: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _entry_facts(entry: LREntry) -> dict[str, Any]:
+def _entry_facts(entry: LREntry) -> BlockerEntry:
     return {
         "order_number": entry.order_number,
         "entry_date": entry.entry_date.isoformat() if entry.entry_date else None,
@@ -378,15 +391,16 @@ class _Builder:
         self.cancelled: list[Blocker] = []
         self.notes: list[str] = []
 
-    def _blocker(self, kind: str, **fields: Any) -> Blocker:
-        return Blocker(kind=kind, severity=self.severities[kind], **fields)
+    def _blocker(self, kind: str, **fields: object) -> Blocker:
+        # Validated like the record it is: a wrong field type raises here.
+        return Blocker.model_validate({"kind": kind, "severity": self.severities[kind], **fields})
 
     def plombe(self) -> None:
         for plumb in self.unit.active_plumbs:
             condominium = unit_key(plumb.plumb_mark) if plumb.plumb_mark else ""
             share_order = self.by_unit.get(condominium) if condominium else None
             status = self.plombe_detail.get(plumb.file_number)
-            fields: dict[str, Any] = {
+            fields: dict[str, object] = {
                 "scope": "share" if plumb.plumb_mark else "unit",
                 "share_order_number": share_order,
                 "condominium_unit": (
@@ -580,9 +594,11 @@ class _Builder:
             )
             party = flags.party_type_inferred
             share_order = row.get("share_order_number")
-            share = row.get("share") or {}
-            fraction = f"{share['num']}/{share['den']}" if share.get("den") else "an unknown share"
-            common: dict[str, Any] = {
+            share = row["share"]
+            fraction = (
+                f"{share['num']}/{share['den']}" if share and share["den"] else "an unknown share"
+            )
+            common: dict[str, object] = {
                 "scope": "share",
                 "share_order_number": share_order,
                 "condominium_unit": row.get("condominium_number"),
@@ -622,7 +638,7 @@ class _Builder:
                 )
 
 
-def _iso(value: Any) -> str | None:
+def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 

@@ -11,7 +11,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from cadastral_api.gis.cache import GISCache
 
 MOCK_URL = "http://mock:8000"

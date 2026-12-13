@@ -10,6 +10,7 @@ from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError
 from cadastral_api.gis import GMLParser
 from cadastral_api.i18n import _
+from cadastral_api.models import ParcelGeometry
 from rich.console import Console
 from rich.table import Table
 
@@ -222,7 +223,7 @@ def download_gis(
         raise SystemExit(1) from e
 
 
-def _print_geometry_stats(geometry) -> None:
+def _print_geometry_stats(geometry: ParcelGeometry) -> None:
     """Print geometry statistics."""
     header = _("GEOMETRY STATISTICS")
     console.print(f"\n{header}", style="bold cyan")

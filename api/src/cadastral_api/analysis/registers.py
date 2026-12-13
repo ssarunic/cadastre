@@ -11,17 +11,18 @@ shared person identity (``persons``) and says which is which.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from ..models.entities import FileStatus, LandRegistryUnitDetailed, ParcelInfo
+from ..models.entities import FileStatus, FractionDict, LandRegistryUnitDetailed, ParcelInfo
 from ..models.provenance import Register
 from ..utils import fold_text
 from .area_check import AreaCheck, check_area
 from .owner_flags import OwnerFlags, count_owner_flags, owner_flags
 from .persons import (
     PartyTypeInference,
+    PersonKey,
     count_distinct_persons,
     group_by_person,
     group_size,
@@ -54,7 +55,7 @@ class PersonRecord(BaseModel):
 
     name: str
     register_: Register = Field(alias="register", description="cadastre | land_registry")
-    share: dict[str, Any] | None = Field(
+    share: FractionDict | None = Field(
         default=None, description="{num, den, decimal} when the register gives one"
     )
     tax_number: str | None = None
@@ -120,7 +121,7 @@ class RegisterComparison(BaseModel):
 
     parcel_number: str
     municipality_code: str
-    lr_unit: dict[str, Any] | None = Field(
+    lr_unit: dict[str, object] | None = Field(
         default=None, description="{lr_unit_number, main_book_id} compared against"
     )
     relationship: Relationship
@@ -160,7 +161,7 @@ class RegisterComparison(BaseModel):
 def _record(
     name: str,
     register: Register,
-    share: dict[str, Any] | None,
+    share: FractionDict | None,
     tax_number: str | None,
     address: str | None,
     condominium_number: str | None = None,
@@ -169,7 +170,7 @@ def _record(
 ) -> PersonRecord:
     return PersonRecord(
         name=name,
-        register=register,
+        register_=register,
         share=share,
         tax_number=tax_number,
         address=address,
@@ -318,10 +319,10 @@ def _comparison_blockers(
 
 
 
-def _shares_agree(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool | None:
+def _shares_agree(a: FractionDict | None, b: FractionDict | None) -> bool | None:
     if not a or not b:
         return None
-    return abs(float(a["decimal"]) - float(b["decimal"])) < 1e-9
+    return abs(a["decimal"] - b["decimal"]) < 1e-9
 
 
 def _match(
@@ -396,7 +397,13 @@ def _match(
     return matched, unmatched_p, unmatched_o
 
 
-def _pair(possessor, owner, key_p, key_o, fuzzy: bool) -> MatchedPerson:  # type: ignore[no-untyped-def]
+def _pair(
+    possessor: PersonRecord,
+    owner: PersonRecord,
+    key_p: PersonKey,
+    key_o: PersonKey,
+    fuzzy: bool,
+) -> MatchedPerson:
     shares_agree = _shares_agree(possessor.share, owner.share)
     via: MatchVia = "tax_number" if key_p.tax_number and key_o.tax_number else "name"
     if fuzzy:
@@ -522,7 +529,7 @@ def compare_registers(
     if owners and all(o.share for o in owners):
         public_share = round(
             sum(
-                float(o.share["decimal"])
+                o.share["decimal"]
                 for o in owners
                 if o.share and o.party_type_inferred.party_type in ("state", "municipality")
             ),

@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from cadastral_api.analysis import (
     DEFAULT_SEVERITY,
     AssemblyInput,

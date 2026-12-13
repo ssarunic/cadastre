@@ -13,9 +13,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "api" / "tests"))
 from cadastral_api.gis import ParcelIndex  # noqa: E402
-from helpers import grid_parcels, square_parcel  # noqa: E402
-
 from cadastral_mcp.tools import CadastralTools  # noqa: E402
+from helpers import grid_parcels, square_parcel  # noqa: E402
 
 OX, OY = 400000.0, 4900000.0
 

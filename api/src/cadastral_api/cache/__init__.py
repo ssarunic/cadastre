@@ -12,7 +12,8 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any
+
+from pydantic import JsonValue
 
 from .inflight import Inflight
 from .memory import DEFAULT_MEMORY_MB, MemoryCache
@@ -35,7 +36,7 @@ class Fetched:
     ``from_cache`` is what a gateway reports as ``X-Cache: HIT|MISS``.
     """
 
-    body: Any
+    body: JsonValue
     fetched_at: str
     from_cache: bool
 

@@ -8,9 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from helpers import grid_parcels, square_parcel  # noqa: E402
-
 from cadastral_api.gis import ParcelIndex  # noqa: E402
+from helpers import grid_parcels, square_parcel  # noqa: E402
 
 OX, OY = 400000.0, 4900000.0
 

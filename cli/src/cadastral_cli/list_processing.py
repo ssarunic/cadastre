@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
 from cadastral_api import CadastralAPIClient
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
@@ -69,7 +69,7 @@ class ListSummary(Generic[In, D]):
     def success_rate(self) -> float:
         return (self.successful / self.total * 100) if self.total else 0.0
 
-    def envelope(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    def envelope(self, rows: list[dict[str, object]]) -> dict[str, object]:
         """The JSON document of a list lookup: counts plus one row per item."""
         return {
             "summary": {
@@ -187,13 +187,14 @@ def process_parcel_list(
     def fetch(item: ParcelInput) -> ParcelInfo | None:
         if item.parcel_id:
             return client.get_parcel_info(item.parcel_id)
-        assert item.parcel_number is not None and item.municipality is not None
-        code = codes.get(item.municipality)
+        lookup = item.by_number
+        if lookup is None:  # ParcelInput rejects this on construction
+            raise ValueError(f"{item!r} names neither a parcel id nor a number")
+        parcel_number, municipality = lookup
+        code = codes.get(municipality)
         if code is None:
-            code = codes[item.municipality] = client.resolve_municipality_reg_num(
-                item.municipality
-            )
-        return client.get_parcel_by_number(item.parcel_number, code, exact_match=True)
+            code = codes[municipality] = client.resolve_municipality_reg_num(municipality)
+        return client.get_parcel_by_number(parcel_number, code, exact_match=True)
 
     return process_list(
         inputs,
@@ -207,9 +208,9 @@ def process_parcel_list(
     )
 
 
-def parcel_row(result: ItemResult[ParcelInput, ParcelInfo]) -> dict[str, Any]:
+def parcel_row(result: ItemResult[ParcelInput, ParcelInfo]) -> dict[str, object]:
     """One parcel of a list lookup as a flat record (JSON row, CSV line)."""
-    row: dict[str, Any] = {"status": result.status}
+    row: dict[str, object] = {"status": result.status}
     if result.input.parcel_id:
         row["parcel_id"] = result.input.parcel_id
     else:
@@ -264,9 +265,9 @@ def process_lr_unit_list(
     )
 
 
-def lr_unit_row(result: ItemResult[LRUnitInput, LandRegistryUnitDetailed]) -> dict[str, Any]:
+def lr_unit_row(result: ItemResult[LRUnitInput, LandRegistryUnitDetailed]) -> dict[str, object]:
     """One unit of a list lookup as a flat record (JSON row, CSV line)."""
-    row: dict[str, Any] = {
+    row: dict[str, object] = {
         "status": result.status,
         "lr_unit_number": result.input.lr_unit_number,
         "main_book_id": result.input.main_book_id,

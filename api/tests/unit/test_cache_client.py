@@ -15,7 +15,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from cadastral_api import CadastralAPIClient
 from cadastral_api.cache import Fetched, MemoryCache, NullCache, from_config, policy
 from cadastral_api.exceptions import CadastralAPIError, ErrorType

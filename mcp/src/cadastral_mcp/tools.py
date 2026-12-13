@@ -2,13 +2,16 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from typing import TypeVar
 
 import pydantic_core
 from cadastral_api import CadastralAPIClient, GMLParser
 from cadastral_api.analysis import (
     AssemblyInput,
+    OwnerFlagsRow,
+    RegisterComparison,
+    SaleBlockers,
     blockers_csv,
     build_assembly,
     check_area,
@@ -28,13 +31,46 @@ from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.gis import IndexedParcel, ParcelIndex
 from cadastral_api.gis.geometry_ops import parse_ring
 from cadastral_api.gis.spatial_index import Relation
-from cadastral_api.models.entities import FileStatus, ParcelInfo
+from cadastral_api.models.entities import (
+    FileStatus,
+    LandRegistryUnitDetailed,
+    MunicipalitySearchResult,
+    ParcelInfo,
+    ParcelSearchResult,
+)
 from cadastral_api.models.gis_entities import DEFAULT_MAP_ZOOM, ParcelGeometry
 from cadastral_api.planning import validate_min_overlap
 from cadastral_api.utils import fold_text, is_building_parcel_number, normalize_parcel_number
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+# --- Reading dumped JSON back -------------------------------------------------
+# The responses are built from model dumps (dict[str, object]); these read a
+# member back with the type it has in a dump, narrowed with isinstance.
+
+
+def _object(value: object) -> dict[str, object]:
+    """A JSON object member of a dump (the same dict, so writes go through); {} when absent."""
+    return value if isinstance(value, dict) else {}
+
+
+def _objects(value: object) -> list[dict[str, object]]:
+    """A JSON array of objects (the same dicts); [] when absent."""
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _text(value: object) -> str | None:
+    """A JSON string member, or None."""
+    return value if isinstance(value, str) else None
+
+
+def _count(value: object) -> int:
+    """A JSON integer member (a count), 0 when absent."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 #: The six generic keys every ``/search-*`` record carries. The typed models
@@ -44,9 +80,9 @@ logger = logging.getLogger(__name__)
 RAW_SEARCH_KEYS = frozenset({"key1", "value1", "key2", "value2", "value3", "display_value1"})
 
 
-def search_record(model: Any) -> dict[str, Any]:
+def search_record(model: BaseModel) -> dict[str, object]:
     """A search-result model as the agent should see it: named fields only."""
-    record = model.model_dump(mode="json", exclude=RAW_SEARCH_KEYS)
+    record = model.model_dump(mode="json", exclude=set(RAW_SEARCH_KEYS))
     if not record.get("source_fields"):
         record.pop("source_fields", None)
     return record
@@ -69,7 +105,7 @@ class ResponseTooLargeError(ValueError):
 #: far, with room for the JSON-RPC envelope.
 DEFAULT_RESULT_BUDGET_BYTES = 800_000
 
-def wire_size(payload: Any, *, structured: bool = True) -> int:
+def wire_size(payload: object, *, structured: bool = True) -> int:
     """Bytes the serialised result of ``payload`` takes on the wire.
 
     The pretty text copy the SDK builds from a dict result, plus the compact
@@ -85,7 +121,7 @@ def wire_size(payload: Any, *, structured: bool = True) -> int:
 class DoesNotFitError(Exception):
     """The smallest window still exceeds the budget: a single record does not fit."""
 
-    def __init__(self, result: dict[str, Any], size: int, budget: int) -> None:
+    def __init__(self, result: dict[str, object], size: int, budget: int) -> None:
         super().__init__(f"{size:,} bytes on the wire, budget {budget:,}")
         self.result = result
         self.size = size
@@ -93,13 +129,13 @@ class DoesNotFitError(Exception):
 
 
 def fit_window(
-    build: Callable[[int | None], dict[str, Any]],
+    build: Callable[[int | None], dict[str, object]],
     limit: int | None,
     *,
     budget: int,
     structured: bool = True,
     page_key: str = "page",
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Build a paged result and shrink its window until it fits the budget.
 
     ``build(limit)`` returns the result for a window of at most ``limit``
@@ -121,7 +157,7 @@ def fit_window(
     for _ in range(2):
         if size <= budget:
             break
-        returned = int((result.get(page_key) or {}).get("returned") or 0)
+        returned = _count(_object(result.get(page_key)).get("returned"))
         if returned <= 1:
             break
         fits = max(1, int(returned * budget / size * 0.9))
@@ -137,7 +173,7 @@ def fit_window(
         if isinstance(page, dict):
             page["requested_limit"] = limit
     return result
-def error_kind(exc: BaseException) -> tuple[str, dict[str, Any]]:
+def error_kind(exc: BaseException) -> tuple[str, dict[str, object]]:
     """The machine-readable kind of a failure, and its details.
 
     The SDK raises ``CadastralAPIError`` with an ``ErrorType`` (parcel_not_found,
@@ -152,7 +188,7 @@ def error_kind(exc: BaseException) -> tuple[str, dict[str, Any]]:
     current: BaseException | None = exc
     while current is not None:
         if isinstance(current, CadastralAPIError):
-            details = {
+            details: dict[str, object] = {
                 key: value if isinstance(value, (str, int, float, bool)) else str(value)
                 for key, value in current.details.items()
                 if value is not None
@@ -166,10 +202,10 @@ def error_kind(exc: BaseException) -> tuple[str, dict[str, Any]]:
     return "internal_error", {}
 
 
-def error_fields(exc: BaseException) -> dict[str, Any]:
+def error_fields(exc: BaseException) -> dict[str, object]:
     """The ``error``, ``error_type`` and ``error_details`` keys of a failed entry."""
     kind, details = error_kind(exc)
-    fields: dict[str, Any] = {"error": str(exc), "error_type": kind}
+    fields: dict[str, object] = {"error": str(exc), "error_type": kind}
     if details:
         fields["error_details"] = details
     return fields
@@ -211,6 +247,13 @@ class ParcelRef(BaseModel):
                 "a parcel reference needs parcel_id, or parcel_number and municipality"
             )
         return self
+
+    @property
+    def by_number(self) -> tuple[str, str] | None:
+        """``(parcel_number, municipality)`` when both are given, else None."""
+        if self.parcel_number and self.municipality:
+            return self.parcel_number, self.municipality
+        return None
 
 
 class LRUnitRef(BaseModel):
@@ -278,6 +321,23 @@ class LRUnitRef(BaseModel):
     def by_parcel(self) -> bool:
         return bool(self.parcel_number)
 
+    @property
+    def parcel(self) -> tuple[str, str] | None:
+        """``(parcel_number, municipality)`` for a reference by parcel, else None."""
+        if self.parcel_number and self.municipality:
+            return self.parcel_number, self.municipality
+        return None
+
+    @property
+    def direct_unit_number(self) -> str | None:
+        """The unit number of a direct reference (by unit and main book), else None."""
+        return None if self.by_parcel else self.unit_number
+
+    @property
+    def unit_number(self) -> str | None:
+        """``lr_unit_number`` as text (``_complete`` stores it so)."""
+        return None if self.lr_unit_number is None else str(self.lr_unit_number)
+
     def describe(self) -> str:
         if self.by_parcel:
             return f"parcel {self.parcel_number} in {self.municipality}"
@@ -311,12 +371,12 @@ class CadastralTools:
 
     def _fit(
         self,
-        build: Callable[[int | None], dict[str, Any]],
+        build: Callable[[int | None], dict[str, object]],
         limit: int | None,
         *,
         page_key: str = "page",
         share_of: int = 1,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """``build(limit)`` cut to the wire budget (``budget.fit_window``).
 
         ``share_of`` is how many entries of one response divide the budget
@@ -333,12 +393,12 @@ class CadastralTools:
             page_key=page_key,
         )
 
-    def _wire_size(self, payload: Any) -> int:
+    def _wire_size(self, payload: object) -> int:
         return wire_size(payload, structured=self.structured_output)
 
     async def search_parcel(
         self, parcel_number: str, municipality: str, max_matches: int = 0
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Search for a parcel and return basic information.
 
@@ -394,7 +454,7 @@ class CadastralTools:
 
     async def _search_parcel(
         self, parcel_number: str, municipality: str, max_matches: int
-    ) -> tuple[dict[str, Any], ParcelGeometry | None]:
+    ) -> tuple[dict[str, object], ParcelGeometry | None]:
         """``search_parcel``, with the parcel outline it looked up for the map link (or None)."""
         try:
             logger.info(f"Searching for parcel {parcel_number} in {municipality}")
@@ -407,7 +467,7 @@ class CadastralTools:
             wanted = normalize_parcel_number(parcel_number)
             results = await asyncio.to_thread(self.client.find_parcel, wanted, muni_code)
 
-            matches: dict[str, Any] = {}
+            matches: dict[str, object] = {}
             if max_matches > 0:
                 # The complete search response, not only the parcel chosen
                 # from it: every record the server matched, in its order.
@@ -441,7 +501,7 @@ class CadastralTools:
                     **matches,
                 }, None
             exact_match = kind == "exact"
-            response: dict[str, Any] = {
+            response: dict[str, object] = {
                 "parcel_id": result.parcel_id,
                 "parcel_number": result.parcel_number,
                 "requested_parcel_number": wanted,
@@ -495,8 +555,8 @@ class CadastralTools:
 
     @classmethod
     def _pick_parcel_match(
-        cls, results: list[Any], wanted: str, municipality: str
-    ) -> tuple[Any, str, list[Any]]:
+        cls, results: list[ParcelSearchResult], wanted: str, municipality: str
+    ) -> tuple[ParcelSearchResult, str, list[ParcelSearchResult]]:
         """Choose which search result answers ``wanted``, and say how it matched.
 
         The server matches on a substring, so "*56/" (before it was normalised)
@@ -544,7 +604,7 @@ class CadastralTools:
         return pool[0], kind, pool[1:]
 
     @staticmethod
-    def _lr_unit_hint(parcel: ParcelInfo) -> dict[str, Any]:
+    def _lr_unit_hint(parcel: ParcelInfo) -> dict[str, object]:
         """Build a routing hint to the land-registry owners for a parcel.
 
         The direct ``lr_unit`` may be null while the unit is still reachable via
@@ -570,14 +630,14 @@ class CadastralTools:
 
     async def get_parcel(
         self,
-        parcels: list[ParcelRef | dict[str, Any]],
+        parcels: list[ParcelRef | dict[str, object]],
         source: str = "cadastre",
         offset: int = 0,
         limit: int | None = None,
         possessor_name: str | None = None,
         condominium_unit: str | None = None,
         refresh: bool = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Fetch the detailed cadastre record of one or more parcels.
 
@@ -649,7 +709,7 @@ class CadastralTools:
             f"Fetching {len(parcels)} parcel(s) (source={source}, offset={offset}, "
             f"limit={limit}, filter={possessor_filter})"
         )
-        results: list[dict[str, Any]] = []
+        results: list[dict[str, object]] = []
         for spec in parcels:
             try:
                 ref = spec if isinstance(spec, ParcelRef) else ParcelRef.model_validate(spec)
@@ -691,18 +751,18 @@ class CadastralTools:
         source: str,
         offset: int = 0,
         limit: int | None = None,
-        possessor_filter: dict[str, Any] | None = None,
+        possessor_filter: dict[str, object] | None = None,
         *,
         refresh: bool = False,
         share_of: int = 1,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """The ``results`` entry of one parcel reference (raises on failure).
 
         ``share_of`` is the number of parcels in the call, which divide the
         wire budget between them.
         """
         parcel, geometry, search_result = await self._load_parcel(ref, refresh=refresh)
-        def build(window_limit: int | None) -> dict[str, Any]:
+        def build(window_limit: int | None) -> dict[str, object]:
             """The entry with at most ``window_limit`` possessor records in its window."""
             result_data = parcel.model_dump(mode="json")
             # Retrieval provenance describes the entry, so it sits next to
@@ -720,7 +780,7 @@ class CadastralTools:
 
             # Possession sheets are CADASTRE data; only include them when
             # cadastre possessors were explicitly requested.
-            page: dict[str, Any] | None = None
+            page: dict[str, object] | None = None
             if source != "cadastre":
                 result_data.pop("possession_sheets", None)
             else:
@@ -733,7 +793,7 @@ class CadastralTools:
             if source == "land_registry":
                 result_data["land_registry_hint"] = self._lr_unit_hint(parcel)
 
-            entry: dict[str, Any] = {
+            entry: dict[str, object] = {
                 "status": "success",
                 "ref": ref.model_dump(exclude_none=True),
                 "register": source,
@@ -773,7 +833,7 @@ class CadastralTools:
 
     async def _load_parcel(
         self, ref: ParcelRef, *, refresh: bool = False
-    ) -> tuple[ParcelInfo, ParcelGeometry | None, dict[str, Any] | None]:
+    ) -> tuple[ParcelInfo, ParcelGeometry | None, dict[str, object] | None]:
         """The record a reference names, its outline (best effort) and the search response.
 
         A parcel given by number is searched first (which also looks up the
@@ -782,16 +842,21 @@ class CadastralTools:
         link and the graphical area of ``area_check``; None when the
         municipality's GIS data has no such parcel.
         """
-        search_result: dict[str, Any] | None = None
+        search_result: dict[str, object] | None = None
         geometry: ParcelGeometry | None = None
+        by_number = ref.by_number
         if ref.parcel_id is not None:
             parcel_id = ref.parcel_id
-        else:
-            assert ref.parcel_number is not None and ref.municipality is not None
-            search_result, geometry = await self._search_parcel(
-                ref.parcel_number, ref.municipality, 0
+        elif by_number is None:  # ParcelRef rejects this on validation
+            raise ValueError(
+                "a parcel reference needs parcel_id, or parcel_number and municipality"
             )
-            parcel_id = search_result["parcel_id"]
+        else:
+            search_result, geometry = await self._search_parcel(*by_number, 0)
+            found = search_result.get("parcel_id")
+            if not isinstance(found, int):
+                raise ValueError(str(search_result.get("match_note") or "no parcel matched"))
+            parcel_id = found
         parcel = await asyncio.to_thread(self.client.get_parcel_info, parcel_id, refresh=refresh)
         if search_result is None:
             geometry = await asyncio.to_thread(
@@ -803,7 +868,7 @@ class CadastralTools:
     AREA_TOLERANCE = 0.05
 
     @classmethod
-    def _area_check(cls, parcel: ParcelInfo, geometry: ParcelGeometry | None) -> dict[str, Any]:
+    def _area_check(cls, parcel: ParcelInfo, geometry: ParcelGeometry | None) -> dict[str, object]:
         """Compare the areas the registers give one parcel (``check_area``).
 
         The cadastre area is the record's own; the graphical area comes from
@@ -850,9 +915,9 @@ class CadastralTools:
     @classmethod
     def _possessor_filter(
         cls, possessor_name: str | None, condominium_unit: str | None
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """The filter the caller asked for, or None; validated once per call."""
-        filter_: dict[str, Any] = {}
+        filter_: dict[str, object] = {}
         if possessor_name is not None:
             if not cls._fold(possessor_name):
                 raise ValueError("possessor_name must not be blank")
@@ -864,14 +929,16 @@ class CadastralTools:
         return filter_ or None
 
     @classmethod
-    def _possessor_matches(cls, possessor: dict[str, Any], filter_: dict[str, Any]) -> bool:
+    def _possessor_matches(
+        cls, possessor: Mapping[str, object], filter_: dict[str, object]
+    ) -> bool:
         """Whether a dumped possessor record passes the filter."""
-        name = filter_.get("possessor_name")
+        name = _text(filter_.get("possessor_name"))
         if name is not None:
-            haystack = cls._fold(possessor.get("name") or "")
+            haystack = cls._fold(_text(possessor.get("name")) or "")
             if not all(word in haystack for word in cls._fold(name).split()):
                 return False
-        unit = filter_.get("condominium_unit")
+        unit = _text(filter_.get("condominium_unit"))
         if unit is not None:
             number = possessor.get("condominium_share_number")
             if number is None or cls._unit_key(str(number)) != cls._unit_key(unit):
@@ -881,11 +948,11 @@ class CadastralTools:
     @classmethod
     def _window_possessors(
         cls,
-        result_data: dict[str, Any],
+        result_data: dict[str, object],
         offset: int,
         limit: int | None,
-        possessor_filter: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        possessor_filter: dict[str, object] | None = None,
+    ) -> dict[str, object]:
         """Keep the window ``[offset, offset + limit)`` of possessor records in a parcel dump.
 
         Possessors are counted across the parcel's possession sheets, in sheet
@@ -901,10 +968,10 @@ class CadastralTools:
 
         Returns the ``page`` block for the entry.
         """
-        sheets = result_data.get("possession_sheets") or []
-        matching: list[list[dict[str, Any]]] = []
+        sheets = _objects(result_data.get("possession_sheets"))
+        matching: list[list[dict[str, object]]] = []
         for sheet in sheets:
-            possessors = sheet.get("possessors") or []
+            possessors = _objects(sheet.get("possessors"))
             sheet["total_possessors"] = len(possessors)
             if possessor_filter:
                 possessors = [p for p in possessors if cls._possessor_matches(p, possessor_filter)]
@@ -916,13 +983,14 @@ class CadastralTools:
         for sheet, possessors in zip(sheets, matching):
             start_here = max(offset - seen, 0)
             end_here = max(min(end - seen, len(possessors)), 0)
-            sheet["possessors"] = possessors[start_here:end_here] if start_here < end_here else []
-            returned += len(sheet["possessors"])
+            window = possessors[start_here:end_here] if start_here < end_here else []
+            sheet["possessors"] = window
+            returned += len(window)
             seen += len(possessors)
         return cls._page(offset, limit, total, returned)
 
     @staticmethod
-    def _distinct_possessors(parcel: Any) -> int:
+    def _distinct_possessors(parcel: ParcelInfo) -> int:
         """How many different people the parcel's possessor records name.
 
         A person who holds two units of a condominium (a flat and a storage
@@ -941,14 +1009,14 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _parcel_too_large(entry: dict[str, Any], parcel: Any, size: int) -> str:
+    def _parcel_too_large(entry: dict[str, object], parcel: ParcelInfo, size: int) -> str:
         """Why a parcel entry is refused: a single record of it exceeds the wire budget.
 
         A window of possessors is cut to what fits before this is reached
         (``_fit``), so what remains is an entry that does not fit even with one
         possessor record, and the way forward is a view without them.
         """
-        page = entry.get("page") or {}
+        page = _object(entry.get("page"))
         return (
             f"The cadastre record of parcel {parcel.parcel_number} is {size:,} bytes on the "
             f"wire with {page.get('returned', 0)} of {page.get('total', 0)} possessor records "
@@ -959,7 +1027,7 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _municipality_record(muni: Any) -> dict[str, Any]:
+    def _municipality_record(muni: MunicipalitySearchResult) -> dict[str, object]:
         """A municipality search record as the agent should see it."""
         return {
             "code": muni.municipality_reg_num,
@@ -970,7 +1038,7 @@ class CadastralTools:
             "department_id": muni.department_id,
         }
 
-    async def resolve_municipality(self, name_or_code: str) -> dict[str, Any]:
+    async def resolve_municipality(self, name_or_code: str) -> dict[str, object]:
         """
         Resolve municipality name (or code) to its complete search record.
 
@@ -1022,7 +1090,7 @@ class CadastralTools:
         department_id: str | int | None = None,
         offset: int = 0,
         limit: int | None = DEFAULT_MUNICIPALITY_LIMIT,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         List cadastral municipalities, filtered by name, office or department.
 
@@ -1053,7 +1121,7 @@ class CadastralTools:
                 department_id=department_id,
             )
 
-            def build(window_limit: int | None) -> dict[str, Any]:
+            def build(window_limit: int | None) -> dict[str, object]:
                 window = self._window(municipalities, offset, window_limit)
                 return {
                     "municipalities": [self._municipality_record(m) for m in window],
@@ -1078,7 +1146,7 @@ class CadastralTools:
         municipality: str,
         format: str = "geojson",
         zoom: int = DEFAULT_MAP_ZOOM,
-    ) -> dict[str, Any] | str:
+    ) -> dict[str, object] | str:
         """
         Get parcel boundary geometry.
 
@@ -1125,7 +1193,7 @@ class CadastralTools:
 
             # Return in requested format
             if format.lower() == "geojson":
-                return geometry.to_geojson(zoom=zoom)
+                return dict(geometry.to_geojson(zoom=zoom))
             elif format.lower() == "wkt":
                 return geometry.to_wkt()
             else:  # dict
@@ -1146,7 +1214,7 @@ class CadastralTools:
         municipality: str,
         include_geometry: bool = False,
         min_overlap: float = 0.02,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Screening of a parcel against the spatial plans' building areas.
 
@@ -1242,7 +1310,7 @@ class CadastralTools:
             hint += " The service may be unavailable; try again later."
         return hint
 
-    async def list_cadastral_offices(self, filter_name: str | None = None) -> dict[str, Any]:
+    async def list_cadastral_offices(self, filter_name: str | None = None) -> dict[str, object]:
         """
         List all cadastral offices, optionally filtered by name.
 
@@ -1301,7 +1369,7 @@ class CadastralTools:
         returned: int,
         *,
         fetched_at: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """The paging block of a shaped unit: which window of the list came back.
 
         ``fetched_at`` is when the upstream sent the record the window was
@@ -1309,7 +1377,7 @@ class CadastralTools:
         cache), so the agent can say how old the record is.
         """
         truncated = offset + returned < total
-        page: dict[str, Any] = {
+        page: dict[str, object] = {
             "offset": offset,
             "limit": limit,
             "total": total,
@@ -1323,7 +1391,7 @@ class CadastralTools:
         return page
 
     @staticmethod
-    def _window(rows: list[Any], offset: int, limit: int | None) -> list[Any]:
+    def _window(rows: list[T], offset: int, limit: int | None) -> list[T]:
         """The window ``[offset, offset + limit)`` of a list (all of it past offset if no limit)."""
         return rows[offset:] if limit is None else rows[offset : offset + limit]
 
@@ -1356,12 +1424,12 @@ class CadastralTools:
     @classmethod
     def _ownership_rows(
         cls,
-        lr_unit: Any,
+        lr_unit: LandRegistryUnitDetailed,
         offset: int,
         limit: int | None,
         owner_name: str | None = None,
-        flag_rows: list[Any] | None = None,
-    ) -> tuple[list[dict[str, Any]], int, int, bool]:
+        flag_rows: list[OwnerFlagsRow] | None = None,
+    ) -> tuple[list[dict[str, object]], int, int, bool]:
         """Owner rows for an LR unit, filtered by name and windowed at offset/limit.
 
         Returns (rows, total_owners, matching_owners, truncated); the window
@@ -1371,37 +1439,39 @@ class CadastralTools:
         (``owner_flags_for_unit``, in the same order) puts each owner's
         inferred ``flags`` on the row.
         """
-        rows = lr_unit.ownership_sheet_b.owner_rows()
+        rows: list[dict[str, object]] = [
+            dict(row) for row in lr_unit.ownership_sheet_b.owner_rows()
+        ]
         for row, flagged in zip(rows, flag_rows or [], strict=bool(flag_rows)):
             row["flags"] = flagged.flags.model_dump(mode="json")
         total = len(rows)
         if owner_name is not None:
-            rows = [row for row in rows if cls._name_matches(row.get("name"), owner_name)]
+            rows = [row for row in rows if cls._name_matches(_text(row.get("name")), owner_name)]
         window = cls._window(rows, offset, limit)
         return window, total, len(rows), offset + len(window) < len(rows)
 
 
     @staticmethod
-    def _sub_shares(share: dict[str, Any]) -> list[dict[str, Any]]:
+    def _sub_shares(share: dict[str, object]) -> list[dict[str, object]]:
         """The nested share dicts of a share (an apartment's co-owners)."""
-        nested = share.get("sub_shares_and_entries") or []
-        return [item for item in nested if isinstance(item, dict) and "owners" in item]
+        nested = _objects(share.get("sub_shares_and_entries"))
+        return [item for item in nested if "owners" in item]
 
     @classmethod
-    def _count_owner_records(cls, shares: list[dict[str, Any]]) -> int:
+    def _count_owner_records(cls, shares: list[dict[str, object]]) -> int:
         """Owner records held by these shares and their sub-shares."""
         total = 0
         for share in shares:
-            total += len(share.get("owners") or [])
+            total += len(_objects(share.get("owners")))
             total += cls._count_owner_records(cls._sub_shares(share))
         return total
 
     @classmethod
-    def _share_matches(cls, share: dict[str, Any], owner_name: str) -> bool:
+    def _share_matches(cls, share: dict[str, object], owner_name: str) -> bool:
         """Whether a dumped share, or one of its sub-shares, has an owner of that name."""
         if any(
-            cls._name_matches(owner.get("name"), owner_name)
-            for owner in share.get("owners") or []
+            cls._name_matches(_text(owner.get("name")), owner_name)
+            for owner in _objects(share.get("owners"))
         ):
             return True
         return any(cls._share_matches(sub, owner_name) for sub in cls._sub_shares(share))
@@ -1409,7 +1479,7 @@ class CadastralTools:
     @classmethod
     def _window_shares(
         cls,
-        dump: dict[str, Any],
+        dump: dict[str, object],
         offset: int,
         limit: int | None,
         owner_name: str | None = None,
@@ -1434,8 +1504,8 @@ class CadastralTools:
         shares_omitted), the last counting sub-shares of the dropped shares
         too; ``matching_shares`` equals ``total_shares`` without a filter.
         """
-        sheet = dump.get("ownership_sheet_b", dump) or {}
-        shares = sheet.get("lr_unit_shares") or []
+        sheet = _object(dump.get("ownership_sheet_b", dump))
+        shares = _objects(sheet.get("lr_unit_shares"))
         matching = shares
         if owner_name is not None:
             matching = [share for share in shares if cls._share_matches(share, owner_name)]
@@ -1445,12 +1515,12 @@ class CadastralTools:
         return len(shares), len(matching), len(window), omitted
 
     @classmethod
-    def _count_shares(cls, shares: list[dict[str, Any]]) -> int:
+    def _count_shares(cls, shares: list[dict[str, object]]) -> int:
         """Number of share dicts here and below (for the omitted-share count)."""
         return sum(1 + cls._count_shares(cls._sub_shares(share)) for share in shares)
 
     @staticmethod
-    def _identity(lr_unit: Any) -> dict[str, Any]:
+    def _identity(lr_unit: LandRegistryUnitDetailed) -> dict[str, object]:
         """The fields that name a unit, present at every detail level."""
         return {
             "lr_unit_number": lr_unit.lr_unit_number,
@@ -1459,11 +1529,7 @@ class CadastralTools:
             "institution_id": lr_unit.institution_id,
             "institution_name": lr_unit.institution_name,
             "lr_unit_derived_from_links": lr_unit.lr_unit_derived_from_links,
-            "provenance": (
-                lr_unit.provenance.as_dict()
-                if getattr(lr_unit, "provenance", None) is not None
-                else None
-            ),
+            "provenance": lr_unit.provenance.as_dict() if lr_unit.provenance else None,
         }
 
     #: The detail levels ``owner_name`` applies to: the ones whose page items
@@ -1473,14 +1539,14 @@ class CadastralTools:
     @classmethod
     def _shape_lr_unit(
         cls,
-        lr_unit: Any,
+        lr_unit: LandRegistryUnitDetailed,
         detail: str,
         limit: int | None = None,
         offset: int = 0,
         owner_name: str | None = None,
         condominium_unit: str | None = None,
         plombe_detail: dict[str, FileStatus] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Shape an LR unit for output at the requested detail level.
 
         - "summary": identity + summary statistics only.
@@ -1523,13 +1589,14 @@ class CadastralTools:
                 f"Invalid detail '{detail}'. Expected one of {cls.VALID_DETAIL}."
             )
         owner_name = cls._owner_name_filter(owner_name, detail)
-        blockers = detect_blockers(
+        screening = detect_blockers(
             lr_unit,
             owner_name=owner_name,
             condominium_unit=condominium_unit,
             plombe_detail=plombe_detail,
-        ).model_dump(mode="json", exclude_none=True)
-        brief = cls._blockers_brief(blockers)
+        )
+        blockers = screening.model_dump(mode="json", exclude_none=True)
+        brief = cls._blockers_brief(screening)
         # The owner flags are read once per call, and only on the levels that
         # show them ("parcels" and "encumbrances" carry no owners).
         flag_rows = (
@@ -1545,7 +1612,7 @@ class CadastralTools:
         distinct_owners = count_distinct_persons(
             (owner.name, owner.tax_number) for owner in lr_unit.get_all_owners()
         )
-        condo_fields: dict[str, Any] = {}
+        condo_fields: dict[str, object] = {}
         if is_condo:
             condo_fields = {
                 "is_condominium": True,
@@ -1618,12 +1685,14 @@ class CadastralTools:
 
         if detail == "encumbrances":
             groups = lr_unit.encumbrance_sheet_c.lr_entry_groups
-            window = cls._window(groups, offset, limit)
+            group_window = cls._window(groups, offset, limit)
             result = {
                 **cls._identity(lr_unit),
-                "entry_groups": [group.model_dump(mode="json") for group in window],
+                "entry_groups": [group.model_dump(mode="json") for group in group_window],
                 "total_entry_groups": len(groups),
-                "page": cls._page(offset, limit, len(groups), len(window), fetched_at=fetched_at),
+                "page": cls._page(
+                    offset, limit, len(groups), len(group_window), fetched_at=fetched_at
+                ),
                 "summary": summary,
                 "sale_blockers": blockers,
                 **condo_fields,
@@ -1660,22 +1729,24 @@ class CadastralTools:
         return result
 
     @staticmethod
-    def _blockers_brief(blockers: dict[str, Any]) -> dict[str, Any]:
-        """The verdict and counts of a sale-blockers dump, without the list."""
+    def _blockers_brief(blockers: SaleBlockers) -> dict[str, object]:
+        """The verdict and counts of a sale screening, without the list."""
         return {
-            "verdict": blockers["verdict"],
-            "counts": blockers["counts"],
-            "blocker_count": len(blockers["blockers"]),
-            "blocker_kinds": sorted({b["kind"] for b in blockers["blockers"]}),
-            "cancelled_count": len(blockers.get("blockers_cancelled") or []),
-            "scope_filter": blockers.get("scope_filter"),
-            "rule": blockers["rule"],
-            "notes": blockers.get("notes") or [],
+            "verdict": blockers.verdict,
+            "counts": blockers.counts,
+            "blocker_count": len(blockers.blockers),
+            "blocker_kinds": sorted({b.kind for b in blockers.blockers}),
+            "cancelled_count": len(blockers.blockers_cancelled),
+            "scope_filter": blockers.scope_filter,
+            "rule": blockers.rule,
+            "notes": blockers.notes,
             "detail_note": 'the blockers themselves come with detail="ownership" or "encumbrances"',
         }
 
     @classmethod
-    def _unit_too_large(cls, result: dict[str, Any], lr_unit: Any, detail: str, size: int) -> str:
+    def _unit_too_large(
+        cls, result: dict[str, object], lr_unit: LandRegistryUnitDetailed, detail: str, size: int
+    ) -> str:
         """Why a unit is refused: a single record of it exceeds the wire budget.
 
         The window is cut to what fits before this is reached (``_fit``); a
@@ -1683,10 +1754,9 @@ class CadastralTools:
         (a full dump whose list C alone exceeds the budget, say), so the
         message names the sheet at fault and the smaller views.
         """
-        page = result.get("page") or {}
-        returned = page.get("returned") or 0
+        returned = _count(_object(result.get("page")).get("returned"))
         if detail != "full":
-            blockers = (result.get("sale_blockers") or {}).get("blockers") or []
+            blockers = _objects(_object(result.get("sale_blockers")).get("blockers"))
             narrow = (
                 f" The unit has {len(blockers)} sale blockers; owner_name or condominium_unit "
                 f"narrows them to one owner or one flat."
@@ -1717,7 +1787,7 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _largest_sheet(result: dict[str, Any]) -> tuple[str, int]:
+    def _largest_sheet(result: dict[str, object]) -> tuple[str, int]:
         """The sheet that makes a full dump large, and its size in characters."""
         sizes = {
             key: wire_size(value, structured=False)
@@ -1729,7 +1799,7 @@ class CadastralTools:
         return max(sizes.items(), key=lambda item: item[1])
 
     @staticmethod
-    def _plombe_detail(statuses: dict[str, FileStatus]) -> dict[str, Any]:
+    def _plombe_detail(statuses: dict[str, FileStatus]) -> dict[str, object]:
         """Pending-plomba detail shaped for JSON output.
 
         ``statuses`` is what ``client.get_plombe_details`` returned: a map of
@@ -1744,7 +1814,7 @@ class CadastralTools:
 
     async def get_lr_unit(
         self,
-        units: list[LRUnitRef | dict[str, Any]],
+        units: list[LRUnitRef | dict[str, object]],
         detail: str = "ownership",
         owners_limit: int | None = None,
         include_plombe_detail: bool = False,
@@ -1754,7 +1824,7 @@ class CadastralTools:
         owner_name: str | None = None,
         condominium_unit: str | None = None,
         refresh: bool = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Get one or more land registry units (zemljišnoknjižni uložak).
 
@@ -1827,7 +1897,7 @@ class CadastralTools:
             f"Fetching {len(units)} land registry unit reference(s) "
             f"(detail={detail}, historical={historical_overview}, owner_name={owner_name!r})"
         )
-        results: list[dict[str, Any]] = []
+        results: list[dict[str, object]] = []
         fetched: dict[tuple[str, int], int] = {}  # (unit number, main book id) -> index
         by_name: dict[tuple[str, str], int] = {}  # (unit number, MAIN BOOK NAME) -> index
         condominiums_found = 0
@@ -1838,16 +1908,16 @@ class CadastralTools:
             except ValueError as e:
                 results.append({"status": "error", **error_fields(e), "ref": spec})
                 continue
-            entry: dict[str, Any] = {"ref": ref.model_dump(exclude_none=True)}
+            entry: dict[str, object] = {"ref": ref.model_dump(exclude_none=True)}
 
             # A direct reference that was already fetched needs no request.
             known = None
-            if not ref.by_parcel:
-                assert ref.lr_unit_number is not None
+            unit_number = ref.direct_unit_number
+            if unit_number is not None:
                 if ref.main_book_id is not None:
-                    known = fetched.get((ref.lr_unit_number, ref.main_book_id))
+                    known = fetched.get((unit_number, ref.main_book_id))
                 elif ref.main_book_name:
-                    known = by_name.get((ref.lr_unit_number, ref.main_book_name.upper()))
+                    known = by_name.get((unit_number, ref.main_book_name.upper()))
             if known is not None:
                 entry.update(
                     status="duplicate",
@@ -1888,7 +1958,9 @@ class CadastralTools:
                         else {}
                     )
 
-                def build(window_limit: int | None, lr_unit: Any = lr_unit) -> dict[str, Any]:
+                def build(
+                    window_limit: int | None, lr_unit: LandRegistryUnitDetailed = lr_unit
+                ) -> dict[str, object]:
                     return self._shape_lr_unit(
                         lr_unit,
                         detail,
@@ -1926,7 +1998,7 @@ class CadastralTools:
         duplicates = sum(1 for r in results if r["status"] == "duplicate")
         # Every reference lands in exactly one of the three; clients can check
         # successful + failed + duplicates == total.
-        response: dict[str, Any] = {
+        response: dict[str, object] = {
             "results": results,
             "total": len(units),
             "unique": len(fetched),
@@ -1943,21 +2015,23 @@ class CadastralTools:
 
     def _fetch_lr_unit(
         self, ref: LRUnitRef, historical_overview: bool = False, *, refresh: bool = False
-    ) -> Any:
+    ) -> LandRegistryUnitDetailed:
         """Fetch the unit a reference names; errors carry a message for the agent."""
         try:
-            if ref.by_parcel:
-                assert ref.parcel_number is not None and ref.municipality is not None
-                muni_code = self._resolve_municipality(ref.municipality)
+            parcel = ref.parcel
+            if parcel is not None:
+                parcel_number, municipality = parcel
                 return self.client.get_lr_unit_from_parcel(
-                    ref.parcel_number,
-                    muni_code,
+                    parcel_number,
+                    self._resolve_municipality(municipality),
                     historical_overview=historical_overview,
                     refresh=refresh,
                 )
-            assert ref.lr_unit_number is not None
+            unit_number = ref.direct_unit_number
+            if unit_number is None:  # LRUnitRef rejects this on validation
+                raise ValueError(f"incomplete land registry unit reference: {ref.describe()}")
             return self.client.get_lr_unit_detailed(
-                ref.lr_unit_number,
+                unit_number,
                 ref.main_book_id,
                 main_book_name=ref.main_book_name,
                 historical_overview=historical_overview,
@@ -1968,7 +2042,7 @@ class CadastralTools:
                 f"Could not retrieve the land registry unit for {ref.describe()}: {e}"
             ) from e
 
-    async def get_file_status(self, file_number: str, institution_id: int) -> dict[str, Any]:
+    async def get_file_status(self, file_number: str, institution_id: int) -> dict[str, object]:
         """
         Processing status of one land-registry file (spis, plomba) by number.
 
@@ -1995,7 +2069,7 @@ class CadastralTools:
                 f"Could not retrieve the status of file '{file_number}' at institution "
                 f"{institution_id}: {e}"
             ) from e
-        response: dict[str, Any] = {
+        response: dict[str, object] = {
             "file_number": file_number,
             "institution_id": int(institution_id),
             "found": status is not None,
@@ -2011,8 +2085,8 @@ class CadastralTools:
         return response
 
     async def compare_registers(
-        self, parcels: list[ParcelRef | dict[str, Any]], include_plombe_detail: bool = False
-    ) -> dict[str, Any]:
+        self, parcels: list[ParcelRef | dict[str, object]], include_plombe_detail: bool = False
+    ) -> dict[str, object]:
         """
         Are the cadastre possessors of each parcel its registered owners?
 
@@ -2049,8 +2123,8 @@ class CadastralTools:
         if not parcels:
             raise ValueError("Give at least one parcel reference.")
         logger.info(f"Comparing registers for {len(parcels)} parcel(s)")
-        results: list[dict[str, Any]] = []
-        units: dict[tuple[str, int], Any] = {}
+        results: list[dict[str, object]] = []
+        units: dict[tuple[str, int], LandRegistryUnitDetailed] = {}
         plombe: dict[tuple[str, int], dict[str, FileStatus]] | None = (
             {} if include_plombe_detail else None
         )
@@ -2064,7 +2138,7 @@ class CadastralTools:
             except ValueError as e:
                 results.append({"status": "error", **error_fields(e), "ref": spec})
                 continue
-            entry: dict[str, Any] = {"ref": ref.model_dump(exclude_none=True)}
+            entry: dict[str, object] = {"ref": ref.model_dump(exclude_none=True)}
             try:
                 parcel, geometry, unit, unit_error, comparison = await self._load_comparison(
                     ref, units, plombe
@@ -2131,9 +2205,15 @@ class CadastralTools:
     async def _load_comparison(
         self,
         ref: ParcelRef,
-        units: dict[tuple[str, int], Any],
+        units: dict[tuple[str, int], LandRegistryUnitDetailed],
         plombe: dict[tuple[str, int], dict[str, FileStatus]] | None = None,
-    ) -> tuple[ParcelInfo, ParcelGeometry | None, Any, Exception | None, Any]:
+    ) -> tuple[
+        ParcelInfo,
+        ParcelGeometry | None,
+        LandRegistryUnitDetailed | None,
+        Exception | None,
+        RegisterComparison,
+    ]:
         """A parcel, its outline, its unit (read once per call) and the register comparison.
 
         Shared by compare_registers and build_assembly, which differ only in
@@ -2165,8 +2245,8 @@ class CadastralTools:
         return parcel, geometry, unit, unit_error, comparison
 
     def _unit_of(
-        self, parcel: ParcelInfo, units: dict[tuple[str, int], Any]
-    ) -> tuple[Any, Exception | None]:
+        self, parcel: ParcelInfo, units: dict[tuple[str, int], LandRegistryUnitDetailed]
+    ) -> tuple[LandRegistryUnitDetailed | None, Exception | None]:
         """The land-registry unit a parcel belongs to, read once per call.
 
         Returns ``(unit, None)``, ``(None, None)`` for a parcel that is not in
@@ -2192,7 +2272,7 @@ class CadastralTools:
 
     async def build_assembly(
         self,
-        parcels: list[ParcelRef | dict[str, Any]],
+        parcels: list[ParcelRef | dict[str, object]],
         include_zoning: bool = False,
         weights: dict[str, float] | None = None,
         export: str | None = None,
@@ -2200,7 +2280,7 @@ class CadastralTools:
         persons_limit: int | None = 50,
         include_plombe_detail: bool = False,
         include_blockers: bool = True,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Land-assembly analysis of a set of parcels: the persons x parcels
         matrix, the persons ranked by controlled area and grouped by surname,
@@ -2257,8 +2337,8 @@ class CadastralTools:
 
         logger.info(f"Building assembly analysis for {len(parcels)} parcel(s)")
         items: list[AssemblyInput] = []
-        failed: list[dict[str, Any]] = []
-        units: dict[tuple[str, int], Any] = {}
+        failed: list[dict[str, object]] = []
+        units: dict[tuple[str, int], LandRegistryUnitDetailed] = {}
         plombe: dict[tuple[str, int], dict[str, FileStatus]] | None = (
             {} if include_plombe_detail else None
         )
@@ -2311,9 +2391,9 @@ class CadastralTools:
 
         analysis = build_assembly(items, used_weights)
 
-        def build(window_limit: int | None) -> dict[str, Any]:
+        def build(window_limit: int | None) -> dict[str, object]:
             persons_window = self._window(analysis.persons, persons_offset, window_limit)
-            response: dict[str, Any] = {
+            response: dict[str, object] = {
                 "generated_at": analysis.generated_at,
                 "weights": analysis.weights,
                 "totals": analysis.totals.model_dump(mode="json"),
@@ -2366,7 +2446,7 @@ class CadastralTools:
     VALID_RELATIONS = ("intersects", "within")
 
     @staticmethod
-    def _metric_point(value: Any, what: str) -> tuple[float, float]:
+    def _metric_point(value: Sequence[float | str], what: str) -> tuple[float, float]:
         """An ``[x, y]`` pair in EPSG:3765 metres, refusing longitude/latitude."""
         try:
             x, y = float(value[0]), float(value[1])
@@ -2396,7 +2476,7 @@ class CadastralTools:
             ) from e
         return muni_code, index
 
-    def _gis_dataset(self, muni_code: str, index: ParcelIndex) -> dict[str, Any]:
+    def _gis_dataset(self, muni_code: str, index: ParcelIndex) -> dict[str, object]:
         """Provenance of an answer read from the cached cadastral map."""
         cache = self.client.gis_cache
         downloaded_at = cache.downloaded_at(muni_code)
@@ -2413,7 +2493,7 @@ class CadastralTools:
         }
 
     @staticmethod
-    def _parcel_row(item: IndexedParcel, **extra: Any) -> dict[str, Any]:
+    def _parcel_row(item: IndexedParcel, **extra: object) -> dict[str, object]:
         """A parcel of the index as the agent should see it."""
         return {
             "parcel_number": item.parcel_number,
@@ -2435,7 +2515,7 @@ class CadastralTools:
         offset: int = 0,
         limit: int | None = DEFAULT_AREA_LIMIT,
         include_geojson: bool = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         The parcels of a municipality inside an area: a bounding box, a
         polygon, or a radius around a point (EPSG:3765 metres).
@@ -2485,7 +2565,7 @@ class CadastralTools:
         # binds the search to run once the index is loaded, so the geometry
         # values never cross branches; ``distances`` is filled by a radius query.
         wanted_relation: Relation = "within" if relation == "within" else "intersects"
-        query: dict[str, Any]
+        query: dict[str, object]
         if bbox is not None:
             if len(bbox) != 4:
                 raise ValueError(f"bbox must be [min_x, min_y, max_x, max_y], got {bbox!r}")
@@ -2507,8 +2587,7 @@ class CadastralTools:
             def search(index: ParcelIndex) -> tuple[list[IndexedParcel], dict[str, float]]:
                 return index.in_polygon(ring, wanted_relation), {}
 
-        else:
-            assert center is not None and radius_m is not None
+        elif center is not None and radius_m is not None:
             point = self._metric_point(center, "center")
             if radius_m <= 0:
                 raise ValueError(f"radius_m must be positive, got {radius_m}")
@@ -2522,12 +2601,15 @@ class CadastralTools:
                     {hit.parcel.parcel_number: hit.distance_m for hit in radius_hits},
                 )
 
+        else:  # unreachable: the checks above leave one complete area
+            raise ValueError("center and radius_m go together.")
+
         logger.info(f"Finding parcels in {municipality} by {modes[0]}")
         muni_code, index = await self._parcel_index(municipality)
         hits, distances = search(index)
 
 
-        def build(window_limit: int | None) -> dict[str, Any]:
+        def build(window_limit: int | None) -> dict[str, object]:
             window = self._window(hits, offset, window_limit)
             rows = [
                 self._parcel_row(
@@ -2535,7 +2617,7 @@ class CadastralTools:
                 )
                 for item in window
             ]
-            response: dict[str, Any] = {
+            response: dict[str, object] = {
                 "municipality_code": muni_code,
                 "query": query,
                 "parcels": rows,
@@ -2565,7 +2647,7 @@ class CadastralTools:
         )
 
     @staticmethod
-    def _feature_collection(items: list[IndexedParcel]) -> dict[str, Any]:
+    def _feature_collection(items: list[IndexedParcel]) -> dict[str, object]:
         return {
             "type": "FeatureCollection",
             "features": [item.geometry.to_geojson() for item in items],
@@ -2579,7 +2661,7 @@ class CadastralTools:
         offset: int = 0,
         limit: int | None = DEFAULT_AREA_LIMIT,
         include_geojson: bool = False,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         The parcels around one parcel: those sharing a boundary with it, and
         those touching it at a corner.
@@ -2622,9 +2704,9 @@ class CadastralTools:
             )
         neighbours = index.neighbours(wanted, tolerance_m)
 
-        def build(window_limit: int | None) -> dict[str, Any]:
+        def build(window_limit: int | None) -> dict[str, object]:
             window = self._window(neighbours, offset, window_limit)
-            response: dict[str, Any] = {
+            response: dict[str, object] = {
                 "municipality_code": muni_code,
                 "parcel": self._parcel_row(seed),
                 "neighbours": [
@@ -2654,7 +2736,7 @@ class CadastralTools:
 
     async def download_municipality_gis(
         self, municipality: str, force: bool = False
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Download (or refresh) the GIS data of a whole cadastral municipality.
 
@@ -2703,7 +2785,7 @@ class CadastralTools:
         search: str | None = None,
         office_id: str | int | None = None,
         institution_name: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find land-registry main books (glavne knjige) by name, office or institution.
 
@@ -2732,7 +2814,7 @@ class CadastralTools:
         search: str | None = None,
         office_id: str | int | None = None,
         institution_name: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         Find books of deposited contracts (knjige položenih ugovora, KPU).
 
@@ -2759,7 +2841,7 @@ class CadastralTools:
         offset: int = 0,
         limit: int | None = None,
         possessor_name: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """
         A possession sheet (posjedovni list) by number: its possessors and
         every parcel on it.
@@ -2846,9 +2928,9 @@ class CadastralTools:
         ]
         lr_ref = result.lr_unit
 
-        def build(window_limit: int | None) -> dict[str, Any]:
+        def build(window_limit: int | None) -> dict[str, object]:
             window = self._window(possessors, offset, window_limit)
-            response: dict[str, Any] = {
+            response: dict[str, object] = {
                 "sheet": sheet_dump,
                 "possessors_in_land_registry": result.possessors_in_land_registry,
                 "lr_unit": (
@@ -2917,7 +2999,9 @@ class CadastralTools:
                 f"need."
             ) from None
 
-    async def find_possession_sheet(self, sheet_number: str, municipality: str) -> dict[str, Any]:
+    async def find_possession_sheet(
+        self, sheet_number: str, municipality: str
+    ) -> dict[str, object]:
         """
         Find cadastre possession sheets (posjedovni listovi) by sheet number.
 

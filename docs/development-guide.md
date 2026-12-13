@@ -43,12 +43,17 @@ pytest api cli mcp
 # Tests with coverage for the SDK
 pytest api --cov=cadastral_api
 
-# Type checking
-mypy api/src/cadastral_api
+# Type checking (strict; the same command CI runs)
+mypy api/src cli/src mcp/src mock-server/src scripts api/examples
 
-# Linting
-ruff check api/src cli/src mcp/src
+# Linting over the whole repository, tests included, with the ban on `Any`
+ruff check .
 ```
+
+Both read their rules from `mypy.ini` and `ruff.toml` at the repository root;
+`.github/workflows/typecheck.yml` fails a push that breaks either. What the
+rules are, and what to write instead of `Any`, is in
+[specs/linting-guide.md](../specs/linting-guide.md) (section "Type Safety").
 
 Linting conventions and the pylint configuration are described in
 [specs/linting-guide.md](../specs/linting-guide.md) and

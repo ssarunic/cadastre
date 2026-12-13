@@ -18,9 +18,9 @@ import math
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
 
 import httpx
+from pydantic import JsonValue, TypeAdapter
 
 from ..exceptions import CadastralAPIError, ErrorType
 from ..gis.geometry_ops import overlap_fraction, ring_area, sample_points
@@ -36,6 +36,9 @@ from ..models.planning_entities import (
     ZoningStatus,
 )
 from ..rate_limiter import RateLimiter
+
+#: The ``features`` of a GeoJSON FeatureCollection: JSON objects.
+_FEATURES = TypeAdapter(list[dict[str, JsonValue]])
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +214,7 @@ class PlanningWFSClient:
         start_index: int | None = None,
         property_names: list[str] | None = None,
         srs_name: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Raw WFS 2.0 GetFeature as a GeoJSON FeatureCollection dictionary."""
         document, _ = self.get_feature_with_provenance(
             type_name,
@@ -234,7 +237,7 @@ class PlanningWFSClient:
         start_index: int | None = None,
         property_names: list[str] | None = None,
         srs_name: str | None = None,
-    ) -> tuple[dict[str, Any], FetchProvenance]:
+    ) -> tuple[dict[str, object], FetchProvenance]:
         """GetFeature plus the endpoint and time of the response it came from."""
         params: dict[str, str] = {
             "service": "WFS",
@@ -275,8 +278,16 @@ class PlanningWFSClient:
     # Zones
     # ------------------------------------------------------------------
 
-    def _zones(self, kind: ZoneKind, document: dict[str, Any]) -> list[PlanningZone]:
-        return [PlanningZone.from_feature(f, kind) for f in document.get("features") or []]
+    def _zones(self, kind: ZoneKind, document: dict[str, object]) -> list[PlanningZone]:
+        try:
+            features = _FEATURES.validate_python(document.get("features") or [])
+            return [PlanningZone.from_feature(f, kind) for f in features]
+        except ValueError as exc:  # pydantic's ValidationError included
+            raise CadastralAPIError(
+                error_type=ErrorType.INVALID_RESPONSE,
+                details={"reason": "invalid_feature", "error": str(exc)[:500]},
+                cause=exc,
+            ) from exc
 
     def zones_intersecting(
         self, wkt: str, kinds: list[ZoneKind] | None = None

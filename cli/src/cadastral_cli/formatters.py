@@ -2,8 +2,8 @@
 
 import csv
 import json
+from collections.abc import Mapping, Sequence
 from io import StringIO
-from typing import Any
 
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.i18n import _
@@ -17,10 +17,10 @@ console = Console()
 
 
 def format_table(
-    data: dict[str, Any] | list[dict[str, Any]], headers: list[str] | None = None
+    data: Mapping[str, object] | Sequence[Mapping[str, object]], headers: list[str] | None = None
 ) -> str:
     """Format data as table using tabulate."""
-    if isinstance(data, dict):
+    if isinstance(data, Mapping):
         # Single item - format as key-value pairs
         table_data = [[k, v] for k, v in data.items()]
         return tabulate(table_data, tablefmt="plain")
@@ -36,14 +36,14 @@ def format_table(
     return tabulate(table_data, headers=headers, tablefmt="grid")
 
 
-def format_json(data: Any, pretty: bool = True) -> str:
+def format_json(data: object, pretty: bool = True) -> str:
     """Format data as JSON."""
     if pretty:
         return json.dumps(data, indent=2, ensure_ascii=False)
     return json.dumps(data, ensure_ascii=False)
 
 
-def format_csv(data: list[dict[str, Any]]) -> str:
+def format_csv(data: Sequence[Mapping[str, object]]) -> str:
     """Format data as CSV."""
     if not data:
         return ""
@@ -60,7 +60,7 @@ def format_csv(data: list[dict[str, Any]]) -> str:
     return output.getvalue()
 
 
-def print_output(data: Any, output_format: str = "table", file: str | None = None) -> None:
+def print_output(data: object, output_format: str = "table", file: str | None = None) -> None:
     """Print output in specified format.
 
     JSON keys and CSV column names follow the active language (see
@@ -69,11 +69,9 @@ def print_output(data: Any, output_format: str = "table", file: str | None = Non
     if output_format == "json":
         output = format_json(localize_keys(data))
     elif output_format == "csv":
-        if not isinstance(data, list):
-            data = [data]
-        output = format_csv(localize_keys(data))
+        output = format_csv([localize_keys(row) for row in _records(data)])
     else:  # table
-        output = format_table(data)
+        output = format_table(data if isinstance(data, Mapping) else _records(data))
 
     if file:
         with open(file, "w", encoding="utf-8") as f:
@@ -81,6 +79,16 @@ def print_output(data: Any, output_format: str = "table", file: str | None = Non
         console.print(_("✓ Output saved to: {file}").format(file=file), style="green")
     else:
         print(output)
+
+
+def _records(data: object) -> list[Mapping[str, object]]:
+    """``data`` as a list of records: one record, or a list of them."""
+    records: list[Mapping[str, object]] = []
+    for row in data if isinstance(data, list) else [data]:
+        if not isinstance(row, Mapping):
+            raise TypeError(f"expected a record (mapping), got {type(row).__name__}")
+        records.append(row)
+    return records
 
 
 def print_error(message: str) -> None:

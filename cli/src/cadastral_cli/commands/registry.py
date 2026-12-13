@@ -1,6 +1,7 @@
 """Land registry unit commands for CLI."""
 
-from typing import Any
+from collections.abc import Callable
+from functools import partial
 
 import click
 from cadastral_api import CadastralAPIClient
@@ -77,6 +78,29 @@ Examples:
 
 ⚠️  Demo project: before using any server other than the included mock, verify
 your rights to use it; use at your own risk"""))
+
+
+def _fetch_from_parcel(
+    client: CadastralAPIClient, *, parcel: str, municipality: str
+) -> LandRegistryUnitDetailed:
+    """The LR unit of a parcel (``--from-parcel`` with ``--municipality``)."""
+    municipality_code = _resolve_municipality(client, municipality)
+    with console.status(
+        _("Fetching land registry unit from parcel {parcel}...").format(parcel=parcel)
+    ):
+        return client.get_lr_unit_from_parcel(parcel, municipality_code)
+
+
+def _fetch_by_number(
+    client: CadastralAPIClient,
+    *,
+    unit_number: str,
+    main_book: int | None,
+    main_book_name: str | None,
+) -> LandRegistryUnitDetailed:
+    """An LR unit by number and main book (``--unit-number`` with ``--main-book[-name]``)."""
+    with console.status(_("Fetching land registry unit {unit}...").format(unit=unit_number)):
+        return client.get_lr_unit_detailed(unit_number, main_book, main_book_name=main_book_name)
 
 
 @click.command("get-lr-unit", help=_GET_LR_UNIT_HELP)
@@ -169,6 +193,8 @@ def get_lr_unit(
             continue_on_error,
         )
         return
+    # Validate the options into one way of fetching the unit.
+    fetch: Callable[[CadastralAPIClient], LandRegistryUnitDetailed]
     if from_parcel:
         if not municipality:
             print_error(_("--municipality is required when using --from-parcel"))
@@ -176,7 +202,15 @@ def get_lr_unit(
         if unit_number or main_book or main_book_name:
             print_error(_("Cannot use --unit-number or --main-book with --from-parcel"))
             raise SystemExit(1)
-    elif not (unit_number and (main_book or main_book_name)):
+        fetch = partial(_fetch_from_parcel, parcel=from_parcel, municipality=municipality)
+    elif unit_number and (main_book or main_book_name):
+        fetch = partial(
+            _fetch_by_number,
+            unit_number=unit_number,
+            main_book=main_book,
+            main_book_name=main_book_name,
+        )
+    else:
         print_error(
             _("Either --from-parcel or --unit-number with --main-book or --main-book-name "
               "are required")
@@ -185,20 +219,7 @@ def get_lr_unit(
 
     try:
         with CadastralAPIClient() as client:
-            # Get LR unit
-            if from_parcel:
-                municipality_code = _resolve_municipality(client, municipality)
-                with console.status(_("Fetching land registry unit from parcel {parcel}...").format(
-                    parcel=from_parcel
-                )):
-                    lr_unit = client.get_lr_unit_from_parcel(from_parcel, municipality_code)
-            else:
-                with console.status(_("Fetching land registry unit {unit}...").format(
-                    unit=unit_number
-                )):
-                    lr_unit = client.get_lr_unit_detailed(
-                        unit_number, main_book, main_book_name=main_book_name
-                    )
+            lr_unit = fetch(client)
 
             # Resolve plomba detail on request (one extra request per plomba).
             plombe_details = None
@@ -261,7 +282,9 @@ def get_lr_unit(
                 print_error(
                     _("Building parcel {parcel} has no land registry unit of its own; "
                       "the building is registered on its land parcel").format(
-                        parcel=display_parcel_number(e.details.get("parcel_number", from_parcel))
+                        parcel=display_parcel_number(
+                            e.detail_text("parcel_number") or from_parcel
+                        )
                     )
                 )
             elif reason == "main_book_ambiguous":
@@ -481,9 +504,9 @@ def _format_structured_data(
     plombe_details: dict[str, FileStatus] | None = None,
     sale_blockers: SaleBlockers | None = None,
     owner_flags: list[OwnerFlagsRow] | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Format LR unit data for JSON/CSV output."""
-    data = {
+    data: dict[str, object] = {
         "lr_unit_number": lr_unit.lr_unit_number,
         "main_book_name": lr_unit.main_book_name,
         "institution_name": lr_unit.institution_name,
@@ -551,7 +574,7 @@ def _format_structured_data(
         for group in lr_unit.encumbrance_sheet_c.lr_entry_groups:
             entries = []
             for entry in group.lr_entries:
-                item: dict[str, Any] = {
+                item: dict[str, object] = {
                     "order_number": entry.order_number,
                     "description": entry.description,
                     "action_type": entry.action_type.value if entry.action_type else None,

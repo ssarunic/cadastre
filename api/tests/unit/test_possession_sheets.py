@@ -6,7 +6,6 @@ import json
 
 import httpx
 import pytest
-
 from cadastral_api import CadastralAPIClient, SearchedParcel
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 

@@ -9,18 +9,16 @@ import sys
 from pathlib import Path
 
 # Add API source to path
-api_src = Path(__file__).parent.parent / "src"
-sys.path.insert(0, str(api_src))
-
-from rich.console import Console
-from rich.table import Table
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from cadastral_api import CadastralAPIClient
+from rich.console import Console
+from rich.table import Table
 
 console = Console()
 
 
-def main():
+def main() -> None:
     """Demonstrate LR unit functionality."""
     console.print("\n[bold cyan]═══ Land Registry Unit Demo ═══[/bold cyan]\n")
     console.print("[yellow]Using mock server at http://localhost:8000[/yellow]")
@@ -29,7 +27,9 @@ def main():
     with CadastralAPIClient(base_url="http://localhost:8000") as client:
         # Example 1: Get LR unit by number and main book
         console.print("[bold]Example 1: Get LR unit by number and main book ID[/bold]")
-        console.print("Command: [cyan]get_lr_unit_detailed(unit_number='769', main_book_id=21277)[/cyan]\n")
+        console.print(
+            "Command: [cyan]get_lr_unit_detailed(unit_number='769', main_book_id=21277)[/cyan]\n"
+        )
 
         lr_unit = client.get_lr_unit_detailed("769", 21277)
 
@@ -133,7 +133,9 @@ def main():
 
         # Example 5: Get LR unit from parcel number
         console.print("\n[bold]Example 5: Get LR unit from parcel number[/bold]")
-        console.print("Command: [cyan]get_lr_unit_from_parcel('279/6', 'TESTMUNICIPALITY')[/cyan]\n")
+        console.print(
+            "Command: [cyan]get_lr_unit_from_parcel('279/6', 'TESTMUNICIPALITY')[/cyan]\n"
+        )
 
         # This would work if we had the parcel lookup implemented in mock server
         # For now, just show the method signature

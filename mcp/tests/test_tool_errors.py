@@ -8,6 +8,7 @@ message written for the agent, so every failure used to arrive as the bare
 
 import asyncio
 
+import cadastral_mcp.server as server_module
 import pytest
 from mcp.server.mcpserver.exceptions import (
     ResourceError,
@@ -15,8 +16,6 @@ from mcp.server.mcpserver.exceptions import (
     UnexpectedResourceError,
     UnexpectedToolError,
 )
-
-import cadastral_mcp.server as server_module
 
 
 class _FakeClient:
@@ -83,7 +82,6 @@ def test_tool_failure_names_the_kind_of_error(server) -> None:
 
 def test_error_kind_walks_the_chain_of_causes() -> None:
     from cadastral_api.exceptions import CadastralAPIError, ErrorType
-
     from cadastral_mcp.tools import ResponseTooLargeError, error_kind
 
     try:

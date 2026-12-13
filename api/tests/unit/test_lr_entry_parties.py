@@ -9,7 +9,6 @@ other nested field, and ``get_parties()`` returns both.
 from datetime import date
 
 import pytest
-
 from cadastral_api.models.entities import EncumbranceGroup, EncumbranceSheetC, LREntry, RightType
 from cadastral_api.utils import parse_lr_entry, parse_right_type, split_name_share, strip_html
 

@@ -13,7 +13,6 @@ sys.path.insert(0, str(REPO / "api" / "src"))
 
 from cadastral_api import CadastralAPIError, ErrorType  # noqa: E402
 from cadastral_api.models.entities import FileStatus  # noqa: E402
-
 from cadastral_mcp.tools import CadastralTools  # noqa: E402
 
 FIXTURE = REPO / "api" / "src" / "cadastral_api" / "tests" / "fixtures" / "file_status_pending.json"

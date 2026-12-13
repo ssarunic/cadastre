@@ -1,15 +1,18 @@
 """Discovery commands for CLI - list offices, municipalities, etc."""
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TypeVar
 
 import click
 from cadastral_api import CadastralAPIClient, __version__
 from cadastral_api.exceptions import CadastralAPIError
 from cadastral_api.i18n import _
+from cadastral_api.models import MunicipalitySearchResult
 from rich.console import Console
 
 from cadastral_cli.formatters import command_help, describe_error, print_error, print_output
+
+B = TypeVar("B")
 
 console = Console()
 
@@ -72,7 +75,9 @@ def list_offices(ctx: click.Context, output_format: str, output: str | None) -> 
         raise SystemExit(1) from e
 
 
-def municipality_table_rows(municipalities: Sequence[Any]) -> list[dict[str, Any]]:
+def municipality_table_rows(
+    municipalities: Sequence[MunicipalitySearchResult],
+) -> list[dict[str, object]]:
     """Municipality search results as rows of the terminal table."""
     return [
         {
@@ -85,7 +90,9 @@ def municipality_table_rows(municipalities: Sequence[Any]) -> list[dict[str, Any
     ]
 
 
-def municipality_export_rows(municipalities: Sequence[Any]) -> list[dict[str, Any]]:
+def municipality_export_rows(
+    municipalities: Sequence[MunicipalitySearchResult],
+) -> list[dict[str, object]]:
     """Municipality search results as JSON/CSV records."""
     return [
         {
@@ -317,13 +324,13 @@ def list_books_of_dc(
 
 def _list_books(
     *,
-    fetch: Callable[[CadastralAPIClient], Sequence[Any]],
+    fetch: Callable[[CadastralAPIClient], Sequence[B]],
     status: str,
     empty: str,
     count: Callable[[int], str],
     heading: Callable[[int], str],
-    table_row: Callable[[Any], dict[str, Any]],
-    export_row: Callable[[Any], dict[str, Any]],
+    table_row: Callable[[B], dict[str, object]],
+    export_row: Callable[[B], dict[str, object]],
     output_format: str,
     output: str | None,
     count_only: bool,

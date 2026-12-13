@@ -32,8 +32,8 @@ dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
-    "ruff>=0.1.0",
-    "mypy>=1.0.0",
+    "ruff>=0.9.0",
+    "mypy>=1.15.0",
     "pylint>=3.0.0",
 ]
 
@@ -47,22 +47,7 @@ where = ["src"]
 
 # Include compiled translation files (.mo) in the package
 [tool.setuptools.package-data]
-cadastral_api = ["locale/*/LC_MESSAGES/*.mo"]
-
-[tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W"]
-ignore = []
-
-[tool.mypy]
-python_version = "3.12"
-strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
+cadastral_api = ["locale/*/LC_MESSAGES/*.mo", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

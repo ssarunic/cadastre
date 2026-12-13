@@ -12,12 +12,13 @@ in plans made under the 2024 Pravilnik.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from .gis_entities import Coordinate
+from .gis_entities import Coordinate, GeoJSONFeature, MultiPolygonGeometry, PolygonGeometry
 
 #: Feature type names of the Ministry's building-areas WFS (workspace prefix included).
 SETTLEMENT_FEATURE_TYPE = "GradjPodrucje_MGIPU_Public:Gradj_podrucje_naselje"
@@ -129,31 +130,40 @@ class PlanningZone(BaseModel):
     )
 
     @classmethod
-    def from_feature(cls, feature: dict[str, Any], zone_kind: ZoneKind) -> PlanningZone:
-        """Build a zone from one GeoJSON feature of the building-areas WFS."""
-        props = feature.get("properties") or {}
-        geometry = feature.get("geometry") or {}
-        polygons = _polygons_from_geojson(geometry)
+    def from_feature(cls, feature: Mapping[str, object], zone_kind: ZoneKind) -> PlanningZone:
+        """Build a zone from one GeoJSON feature of the building-areas WFS.
+
+        The feature is server JSON: the properties are validated by the model
+        (a wrong type raises ``ValidationError``), the geometry by
+        ``_polygons_from_geojson``.
+        """
+        props = _mapping(feature.get("properties"))
+        polygons = _polygons_from_geojson(_mapping(feature.get("geometry")))
         code = props.get("ozn_namjen")
         if zone_kind is ZoneKind.SETTLEMENT and not code:
             code = "GPN"
-        return cls(
-            feature_id=str(feature["id"]) if feature.get("id") is not None else None,
-            zone_kind=zone_kind,
-            designation_code=code,
-            designation=props.get("namjena"),
-            designation_detail=props.get("namjena_vl"),
-            designation_class=props.get("az_oznaka") or _class_of(code),
-            zone_name=props.get("naz_vl"),
-            plan_name=props.get("plan_naziv"),
-            plan_id=props.get("ozn_ispu"),
-            municipality_code=props.get("jls_mb"),
-            municipality_name=props.get("jls_ime"),
-            county_code=props.get("zup_rb"),
-            source_sheet=props.get("izvor"),
-            source_scale=props.get("mj_izvora"),
-            area_m2=props.get("pov"),
-            polygons=polygons,
+        feature_id = feature.get("id")
+        return cls.model_validate(
+            {
+                "feature_id": str(feature_id) if feature_id is not None else None,
+                "zone_kind": zone_kind,
+                "designation_code": code,
+                "designation": props.get("namjena"),
+                "designation_detail": props.get("namjena_vl"),
+                "designation_class": (
+                    props.get("az_oznaka") or _class_of(code if isinstance(code, str) else None)
+                ),
+                "zone_name": props.get("naz_vl"),
+                "plan_name": props.get("plan_naziv"),
+                "plan_id": props.get("ozn_ispu"),
+                "municipality_code": props.get("jls_mb"),
+                "municipality_name": props.get("jls_ime"),
+                "county_code": props.get("zup_rb"),
+                "source_sheet": props.get("izvor"),
+                "source_scale": props.get("mj_izvora"),
+                "area_m2": props.get("pov"),
+                "polygons": polygons,
+            }
         )
 
     @property
@@ -187,10 +197,10 @@ class PlanningZone(BaseModel):
             text += f" ({self.zone_name})"
         return text
 
-    def to_geojson(self) -> dict[str, Any]:
+    def to_geojson(self) -> GeoJSONFeature:
         """GeoJSON Feature (Polygon or MultiPolygon) with the zone's attributes."""
         rings = [[[[c.x, c.y] for c in ring] for ring in polygon] for polygon in self.polygons]
-        geometry: dict[str, Any]
+        geometry: PolygonGeometry | MultiPolygonGeometry
         if len(rings) == 1:
             geometry = {"type": "Polygon", "coordinates": rings[0]}
         else:
@@ -277,7 +287,7 @@ class ParcelZoning(BaseModel):
     plans: list[str] = Field(default_factory=list, description="Distinct plans the zones come from")
     dataset: PlanningDataset
 
-    def summary(self) -> dict[str, Any]:
+    def summary(self) -> dict[str, object]:
         """Short dictionary for tables and MCP answers."""
         best = self.matches[0] if self.matches else None
         return {
@@ -314,13 +324,26 @@ def _class_of(code: str | None) -> str | None:
     return letters[:1] if letters[:1] in DESIGNATION_CLASSES else None
 
 
-def _polygons_from_geojson(geometry: dict[str, Any]) -> list[list[list[Coordinate]]]:
+def _mapping(value: object) -> Mapping[str, object]:
+    """A JSON object, or an empty one for a missing (null) member."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(f"expected a JSON object, got {type(value).__name__}")
+    return value
+
+
+#: GeoJSON polygons: rings of [x, y] positions (a numeric string is accepted).
+_POLYGONS = TypeAdapter(list[list[list[tuple[float, float]]]])
+
+
+def _polygons_from_geojson(geometry: Mapping[str, object]) -> list[list[list[Coordinate]]]:
     kind = geometry.get("type")
     coords = geometry.get("coordinates") or []
     if kind == "Polygon":
-        polygons = [coords]
+        polygons = _POLYGONS.validate_python([coords])
     elif kind == "MultiPolygon":
-        polygons = coords
+        polygons = _POLYGONS.validate_python(coords)
     else:
         return []
     return [

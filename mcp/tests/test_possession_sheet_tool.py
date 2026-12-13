@@ -11,7 +11,6 @@ from cadastral_api.client.api_client import PossessionSheetParcels
 from cadastral_api.exceptions import CadastralAPIError, ErrorType
 from cadastral_api.models.entities import PossessionSheet, SearchedParcel
 from cadastral_api.models.provenance import Provenance
-
 from cadastral_mcp.tools import CadastralTools
 
 REPO = Path(__file__).resolve().parents[2]

@@ -10,7 +10,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from cadastral_api import ParcelGeometry
-
 from cadastral_mcp.tools import CadastralTools
 
 GEOMETRY = ParcelGeometry(

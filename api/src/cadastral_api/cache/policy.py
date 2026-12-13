@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+
+from pydantic import JsonValue
 
 #: Bumped on an incompatible change to the envelope, the key derivation or
 #: the body encoding; entries written under another version are never read.
@@ -78,7 +80,7 @@ def cache_key(
     method: str,
     endpoint: str,
     params: dict[str, str] | None = None,
-    json_body: dict[str, Any] | None = None,
+    json_body: Mapping[str, JsonValue] | None = None,
 ) -> str:
     """The key of a request: a versioned prefix and the SHA-256 of its canonical form.
 
@@ -100,7 +102,7 @@ def cache_key(
 class Envelope:
     """A decoded entry: the body the upstream sent and when, from where."""
 
-    body: Any
+    body: JsonValue
     fetched_at: str
     endpoint: str
     data_class: str
@@ -121,7 +123,7 @@ class Envelope:
         return max(0.0, policy.lifetime - self.age_seconds(now))
 
 
-def encode(body: Any, *, fetched_at: str, endpoint: str, data_class: str) -> bytes:
+def encode(body: JsonValue, *, fetched_at: str, endpoint: str, data_class: str) -> bytes:
     """The bytes of an entry: one JSON header line, then the compact body."""
     header = {
         "v": FORMAT_VERSION,

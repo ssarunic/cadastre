@@ -294,7 +294,7 @@ def print_lr_unit_owner_flags(rows: list[OwnerFlagsRow]) -> None:
             row.name,
             row.condominium_number or row.share_order_number or "-",
             (yes if deceased.likely_deceased else no) if deceased else "-",
-            {True: yes, False: no}.get(flags.address_abroad.abroad, "-"),  # type: ignore[arg-type]
+            "-" if (abroad := flags.address_abroad.abroad) is None else (yes if abroad else no),
             yes if flags.public_body else no,
             _shorten("; ".join(basis), 200),
         )
@@ -519,7 +519,7 @@ def _format_encumbrance_entry(order_number: str, description: str, max_length: i
     return f"• {order_number}: {description}"
 
 
-def _format_parties(parties: list) -> list[str]:
+def _format_parties(parties: list[Party]) -> list[str]:
     """Render the persons an entry is registered in favour of, one per line."""
     if not parties:
         return []

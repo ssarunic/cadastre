@@ -80,7 +80,7 @@ def normalize_parcel_number(text: str | None) -> str:
 
 def is_building_parcel_number(parcel_number: str | None) -> bool:
     """True for the API spelling of a building parcel (leading asterisk)."""
-    return bool(parcel_number) and parcel_number.lstrip().startswith(BUILDING_PARCEL_PREFIX)
+    return parcel_number is not None and parcel_number.lstrip().startswith(BUILDING_PARCEL_PREFIX)
 
 
 def display_parcel_number(parcel_number: str | None) -> str:
@@ -91,7 +91,7 @@ def display_parcel_number(parcel_number: str | None) -> str:
     (see specs/terminology.md, "Building parcel").
     """
     if not parcel_number:
-        return parcel_number or ""
+        return ""
     if is_building_parcel_number(parcel_number):
         return f"zgr. {parcel_number.lstrip().lstrip(BUILDING_PARCEL_PREFIX).strip()}"
     return parcel_number
@@ -336,7 +336,7 @@ def split_name_share(name: str | None) -> tuple[str, tuple[int, int] | None]:
     such a suffix comes back unchanged with ``None``.
     """
     if not name:
-        return name or "", None
+        return "", None
     match = _NAME_SHARE_RE.search(name)
     if not match or int(match.group(2)) == 0:
         return name, None

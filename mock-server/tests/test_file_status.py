@@ -31,7 +31,12 @@ def client() -> TestClient:
 def test_resolves_known_pending_file(client: TestClient) -> None:
     resp = client.post(
         "/lr/file-status",
-        json={"lrFileCode": "Z", "lrFileOrderNumber": 18444, "lrFileYear": 2026, "institutionId": 284},
+        json={
+            "lrFileCode": "Z",
+            "lrFileOrderNumber": 18444,
+            "lrFileYear": 2026,
+            "institutionId": 284,
+        },
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -43,7 +48,12 @@ def test_resolves_known_pending_file(client: TestClient) -> None:
 def test_resolves_known_resolved_file(client: TestClient) -> None:
     resp = client.post(
         "/lr/file-status",
-        json={"lrFileCode": "Z", "lrFileOrderNumber": 15677, "lrFileYear": 2026, "institutionId": 284},
+        json={
+            "lrFileCode": "Z",
+            "lrFileOrderNumber": 15677,
+            "lrFileYear": 2026,
+            "institutionId": 284,
+        },
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -54,7 +64,12 @@ def test_resolves_known_resolved_file(client: TestClient) -> None:
 def test_unknown_file_returns_empty_object(client: TestClient) -> None:
     resp = client.post(
         "/lr/file-status",
-        json={"lrFileCode": "Z", "lrFileOrderNumber": 99999, "lrFileYear": 2026, "institutionId": 284},
+        json={
+            "lrFileCode": "Z",
+            "lrFileOrderNumber": 99999,
+            "lrFileYear": 2026,
+            "institutionId": 284,
+        },
     )
     assert resp.status_code == 200
     assert resp.json() == {}

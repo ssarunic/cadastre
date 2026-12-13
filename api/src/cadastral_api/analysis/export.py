@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Any
 
 from ..models.gis_entities import ParcelGeometry
 from .assembly import AssemblyAnalysis
@@ -89,7 +88,7 @@ BLOCKER_COLUMNS = [
 ]
 
 
-def rows_to_csv(rows: list[dict[str, Any]], columns: list[str]) -> str:
+def rows_to_csv(rows: list[dict[str, object]], columns: list[str]) -> str:
     """CSV text with a header row; missing values are empty cells, lists joined with ';'."""
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
@@ -99,7 +98,7 @@ def rows_to_csv(rows: list[dict[str, Any]], columns: list[str]) -> str:
     return out.getvalue()
 
 
-def _cell(value: Any) -> Any:
+def _cell(value: object) -> object:
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -150,17 +149,17 @@ def blockers_csv(analysis: AssemblyAnalysis) -> str:
     rows = []
     for blocker in analysis.blockers:
         row = blocker.model_dump(mode="json")
-        entry = blocker.entry or {}
-        row["entry_order_number"] = entry.get("order_number")
-        row["entry_date"] = entry.get("entry_date")
-        row["diary_number"] = entry.get("diary_number")
+        entry = blocker.entry
+        row["entry_order_number"] = entry["order_number"] if entry else None
+        row["entry_date"] = entry["entry_date"] if entry else None
+        row["diary_number"] = entry["diary_number"] if entry else None
         rows.append(row)
     return rows_to_csv(rows, BLOCKER_COLUMNS)
 
 
 def parcels_geojson(
     analysis: AssemblyAnalysis, geometries: dict[str, ParcelGeometry]
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """A FeatureCollection of the parcels that have an outline, scored in the properties.
 
     Parcels without an outline are named in ``skipped`` rather than dropped.

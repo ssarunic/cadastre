@@ -28,14 +28,13 @@ class GMLParser:
             gml_file_path: Path to GML file
         """
         self.gml_file_path = Path(gml_file_path)
-        self._tree: ET.ElementTree | None = None
         self._root: ET.Element | None = None
 
-    def _ensure_parsed(self) -> None:
-        """Lazy load and parse GML file."""
-        if self._tree is None:
-            self._tree = ET.parse(self.gml_file_path)
-            self._root = self._tree.getroot()
+    def _ensure_parsed(self) -> ET.Element:
+        """Lazy load and parse GML file; return its root element."""
+        if self._root is None:
+            self._root = ET.parse(self.gml_file_path).getroot()
+        return self._root
 
     def get_parcel_by_number(self, parcel_number: str) -> ParcelGeometry | None:
         """
@@ -47,9 +46,9 @@ class GMLParser:
         Returns:
             ParcelGeometry object if found, None otherwise
         """
-        self._ensure_parsed()
+        root = self._ensure_parsed()
 
-        for feature in self._root.findall(".//gml:featureMember", self.NAMESPACES):  # type: ignore
+        for feature in root.findall(".//gml:featureMember", self.NAMESPACES):
             cestice = feature.find("oss:CESTICE", self.NAMESPACES)
             if cestice is None:
                 continue
@@ -74,11 +73,11 @@ class GMLParser:
             Can be memory intensive for large municipalities.
             Consider using get_parcel_by_number() for single parcels.
         """
-        self._ensure_parsed()
+        root = self._ensure_parsed()
 
         parcels: list[ParcelGeometry] = []
 
-        for feature in self._root.findall(".//gml:featureMember", self.NAMESPACES):  # type: ignore
+        for feature in root.findall(".//gml:featureMember", self.NAMESPACES):
             cestice = feature.find("oss:CESTICE", self.NAMESPACES)
             if cestice is not None:
                 parcel = self._parse_parcel(cestice)
@@ -194,5 +193,5 @@ class GMLParser:
         Returns:
             Number of parcels
         """
-        self._ensure_parsed()
-        return len(list(self._root.findall(".//gml:featureMember", self.NAMESPACES)))  # type: ignore
+        root = self._ensure_parsed()
+        return len(root.findall(".//gml:featureMember", self.NAMESPACES))

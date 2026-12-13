@@ -30,7 +30,7 @@ def print_parcel_summary(parcel_number: str, municipality_code: str) -> None:
     with CadastralAPIClient() as client:
         try:
             # Search for parcel
-            search_results = client.search_parcel(parcel_number, municipality_code)
+            search_results = client.find_parcel(parcel_number, municipality_code)
             print(f"Found {len(search_results)} result(s):")
             for result in search_results:
                 print(f"  - Parcel {result.parcel_number} (ID: {result.parcel_id})")
@@ -96,7 +96,7 @@ def main() -> None:
     print("=" * 80)
 
     # SAVAR municipality code
-    MUNICIPALITY_CODE = "334979"
+    municipality_code = "334979"
 
     # Test parcels (verified in SAVAR, Court: Zadar)
     test_parcels = [
@@ -108,7 +108,7 @@ def main() -> None:
     print("\nTesting with verified parcels from SAVAR municipality...")
 
     for parcel_number in test_parcels:
-        print_parcel_summary(parcel_number, MUNICIPALITY_CODE)
+        print_parcel_summary(parcel_number, municipality_code)
 
     print(f"\n{'='*80}")
     print("Example completed successfully!")

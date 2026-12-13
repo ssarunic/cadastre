@@ -5,7 +5,7 @@
 ### Check Everything
 ```bash
 # From repository root
-ruff check . && mypy api/src cli/src mcp/src && pylint api/src/cadastral_api cli/src/cadastral_cli mcp/src/cadastral_mcp
+ruff check . && mypy api/src cli/src mcp/src mock-server/src scripts api/examples && pylint api/src/cadastral_api cli/src/cadastral_cli mcp/src/cadastral_mcp
 ```
 
 ### Auto-Fix What You Can
@@ -72,6 +72,8 @@ def complex_function():
 | F401 | Ruff | Unused import | Remove the import |
 | E501 | Ruff | Line too long | Break into multiple lines |
 | I001 | Ruff | Import order | Run `ruff check --fix` |
+| ANN401 | Ruff | `Any` in a signature | Use a precise type, `object`, a TypeVar or `JsonValue` (linting-guide.md, Type safety) |
+| no-any-return | Mypy | Returns a value typed `Any` | Annotate the source of the value, or validate it with Pydantic |
 | C0301 | Pylint | Line too long | Break into multiple lines |
 | W0611 | Pylint | Unused import | Remove the import |
 | W0621 | Pylint | Redefining name | Rename variable |
@@ -93,12 +95,14 @@ ignore-paths = [
 ## CI/CD Integration
 
 ### GitHub Actions
+The type gate is `.github/workflows/typecheck.yml`; pylint is not run in CI.
+
 ```yaml
-- name: Lint with ruff
+- name: ruff
   run: ruff check .
 
-- name: Type check with mypy
-  run: mypy api/src cli/src mcp/src
+- name: mypy --strict
+  run: mypy api/src cli/src mcp/src mock-server/src scripts api/examples
 
 - name: Lint with pylint
   run: |

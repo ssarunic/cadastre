@@ -13,7 +13,6 @@ from cadastral_api.models.planning_entities import (
     ZoneMatch,
     ZoningStatus,
 )
-
 from cadastral_mcp.tools import CadastralTools
 
 ZONE = PlanningZone(

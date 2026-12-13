@@ -14,9 +14,9 @@ listen anywhere else without keys.
 
 import ipaddress
 import logging
-from typing import Any
 from urllib.parse import urlparse
 
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -42,7 +42,9 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def auth_for(keys: KeyStore, host: str, public_url: str) -> tuple[Any, Any]:
+def auth_for(
+    keys: KeyStore, host: str, public_url: str
+) -> tuple[AuthSettings, KeyAuthProvider] | tuple[None, None]:
     """``(auth settings, provider)`` for the keys, or ``(None, None)`` when there are none.
 
     Raises:
@@ -109,9 +111,9 @@ def create_http_app(
     if provider is not None:
         provider.add_routes(mcp_server)
 
-    @mcp_server.custom_route("/health", methods=["GET"])  # type: ignore[misc]
+    @mcp_server.custom_route("/health", methods=["GET"])  # type: ignore[untyped-decorator]
     async def health(_request: Request) -> JSONResponse:
-        body: dict[str, Any] = {
+        body: dict[str, object] = {
             "status": "ok",
             "server": config.server_name,
             "version": config.server_version,

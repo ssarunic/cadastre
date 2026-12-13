@@ -25,7 +25,7 @@ dependencies = [
     "httpx>=0.25.0",
     "python-dotenv>=1.0.0",
     "cachetools>=5.3.0",
-    "click>=8.1.0",
+    "click>=8.2.0",  # click.Choice is generic (Choice[str]) from 8.2
     "rich>=13.0.0",
     "tabulate>=0.9.0",
     "mcp>=2,<3",
@@ -56,21 +56,6 @@ where = ["src"]
 # Include compiled translation files (.mo) in the package
 [tool.setuptools.package-data]
 cadastral_api = ["locale/*/LC_MESSAGES/*.mo"]
-
-[tool.ruff]
-line-length = 100
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W"]
-ignore = []
-
-[tool.mypy]
-python_version = "3.12"
-strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
 
 [tool.pytest.ini_options]
 # Every project's suite, so a bare `pytest` from the repository root runs all

@@ -32,10 +32,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "api" / "src"))
 
+from cadastral_api import CadastralAPIClient  # noqa: E402
 from cadastral_api.models.entities import LandRegistryUnitDetailed, ParcelInfo  # noqa: E402
 from cadastral_api.utils import normalize_parcel_number, parse_file_number  # noqa: E402
-
-from cadastral_api import CadastralAPIClient  # noqa: E402
+from pydantic import JsonValue  # noqa: E402
 
 MUNICIPALITY = "334979"
 PARCELS = """35/1.ZGR 1072/12 37/2.ZGR 56/.ZGR 70 353 373/18 411/1 427/1 427/2 427/5 469/4 474
@@ -73,24 +73,28 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     with CadastralAPIClient(base_url=args.base_url, rate_limit=args.rate_limit, timeout=30.0) as c:
-        save("offices", c._make_request("/search-cad-parcels/offices"))
-        save("municipalities_SAVAR", c._make_request(
+
+        def get(endpoint: str, params: dict[str, str] | None = None) -> JsonValue:
+            return c._request(endpoint, params)
+
+        save("offices", get("/search-cad-parcels/offices"))
+        save("municipalities_SAVAR", get(
             "/search-cad-parcels/municipalities", {"search": "SAVAR"}
         ))
-        save("main_books_SAVAR", c._make_request(
+        save("main_books_SAVAR", get(
             "/search-lr-parcels/main-books",
             {"search": "SAVAR", "officeId": "", "institutionName": ""},
         ))
-        save("books_of_dc_ZADAR", c._make_request(
+        save("books_of_dc_ZADAR", get(
             "/search-lr-parcels/books-of-dc",
             {"search": "ZADAR", "officeId": "", "institutionName": ""},
         ))
-        save("possession_sheets_363", c._make_request(
+        save("possession_sheets_363", get(
             "/search-cad-parcels/possession-sheet-numbers",
             {"search": "363", "municipalityRegNum": MUNICIPALITY},
         ))
         for probe in SEARCH_PROBES:
-            save(f"search_{safe(probe)}", c._make_request(
+            save(f"search_{safe(probe)}", get(
                 "/search-cad-parcels/parcel-numbers",
                 {"search": probe, "municipalityRegNum": MUNICIPALITY},
             ))
@@ -98,16 +102,19 @@ def main(argv: list[str] | None = None) -> int:
         units_seen: set[tuple[str, int]] = set()
         for number in PARCELS:
             api_number = normalize_parcel_number(number)
-            search = c._make_request(
+            search = get(
                 "/search-cad-parcels/parcel-numbers",
                 {"search": api_number, "municipalityRegNum": MUNICIPALITY},
             )
             save(f"search_{safe(api_number)}", search)
-            exact = [r for r in (search or []) if r.get("value1") == api_number]
+            rows = search if isinstance(search, list) else []
+            exact = [
+                r for r in rows if isinstance(r, dict) and r.get("value1") == api_number
+            ]
             if not exact:
                 print(f"{number}: no exact match", flush=True)
                 continue
-            info = c._make_request("/cad/parcel-info", {"parcelId": str(exact[0]["key1"])})
+            info = get("/cad/parcel-info", {"parcelId": str(exact[0]["key1"])})
             save(f"parcelinfo_{safe(api_number)}", info)
             ref = ParcelInfo.model_validate(info).resolved_lr_unit()
             if ref is None:
@@ -117,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             if key in units_seen:
                 continue
             units_seen.add(key)
-            unit = c._make_request("/lr/lr-unit", {
+            unit = get("/lr/lr-unit", {
                 "lrUnitNumber": ref.lr_unit_number,
                 "mainBookId": str(ref.main_book_id),
                 "historicalOverview": "false",
@@ -130,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 if plumb.cad_plumb or parts is None:
                     continue
                 code, order, year = parts
-                status = c._make_post_request("/lr/file-status", {
+                status = c._request("/lr/file-status", json_body={
                     "lrFileCode": code, "lrFileOrderNumber": order, "lrFileYear": year,
                     "institutionId": detailed.institution_id,
                 })
@@ -139,12 +146,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if units_seen:
             unit_number, book = sorted(units_seen)[0]
-            save(f"lrunit_hist_{book}_{unit_number}", c._make_request("/lr/lr-unit", {
+            save(f"lrunit_hist_{book}_{unit_number}", get("/lr/lr-unit", {
                 "lrUnitNumber": unit_number, "mainBookId": str(book), "historicalOverview": "true",
             }))
-        unit_number, book = CONDOMINIUM
-        save(f"lrunit_{book}_{unit_number}", c._make_request("/lr/lr-unit", {
-            "lrUnitNumber": unit_number, "mainBookId": book, "historicalOverview": "false",
+        condo_unit, condo_book = CONDOMINIUM
+        save(f"lrunit_{condo_book}_{condo_unit}", get("/lr/lr-unit", {
+            "lrUnitNumber": condo_unit, "mainBookId": condo_book, "historicalOverview": "false",
         }))
     print(f"raw sample written to {out} - redact it with scripts/redact_capture.py")
     return 0
