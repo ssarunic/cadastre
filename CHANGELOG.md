@@ -34,6 +34,8 @@ number and one tag.
 - CLI: a JSON input file may give `parcel_number`, `parcel_id` or
   `municipality` as a number (`"parcel_id": 123`); any other non-text value
   is reported as an input error instead of failing with a Python exception.
+- CLI: requires click 8.2 or later (was 8.1); the CLI subclasses the
+  generic `click.Choice[str]`, which click 8.1 cannot subscript.
 - SDK: a building-areas WFS feature the zone model rejects is an
   `INVALID_RESPONSE` error (`details["reason"] == "invalid_feature"`)
   instead of a Python exception.
